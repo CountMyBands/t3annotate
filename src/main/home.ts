@@ -19,7 +19,7 @@ export function createHomeWindow(opts: {
     minWidth: 640,
     minHeight: 460,
     show: false,
-    title: "T3Annotate",
+    title: "T3 Annotate",
     backgroundColor: "#0a0a0a",
     // Frameless with Windows' own caption buttons drawn over the top bar, like T3 Code's desktop app.
     titleBarStyle: "hidden",
@@ -29,7 +29,7 @@ export function createHomeWindow(opts: {
     webPreferences: { preload: opts.preload, sandbox: true, contextIsolation: true },
   });
   win.on("close", (e) => {
-    // Closing hides it back to the tray; T3Annotate keeps running.
+    // Closing hides it back to the tray; T3 Annotate keeps running.
     if (!opts.isQuitting()) {
       e.preventDefault();
       win.hide();

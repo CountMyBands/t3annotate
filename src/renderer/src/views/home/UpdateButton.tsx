@@ -21,7 +21,7 @@ function label(s: UpdateState): string {
     case "checking":
       return "Checking for updates…";
     case "available":
-      return `T3Annotate ${s.version} is available. Click to download.`;
+      return `T3 Annotate ${s.version} is available. Click to download.`;
     case "downloading":
       return `Downloading ${s.version ?? "update"}: ${Math.floor(s.percent ?? 0)}%`;
     case "downloaded":
@@ -29,7 +29,7 @@ function label(s: UpdateState): string {
     case "error":
       return `Update check failed: ${s.error ?? "unknown error"}. Click to try again.`;
     default:
-      return `T3Annotate ${s.currentVersion} is up to date. Click to check again.`;
+      return `T3 Annotate ${s.currentVersion} is up to date. Click to check again.`;
   }
 }
 

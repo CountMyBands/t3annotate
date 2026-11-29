@@ -62,7 +62,7 @@ const FAVICON_CANDIDATES = [
   "web/favicon.png",
 ];
 
-/** Favicon files T3Annotate may serve to its own windows (project icons next to thread titles). */
+/** Favicon files T3 Annotate may serve to its own windows (project icons next to thread titles). */
 export const allowedIconPaths = new Set<string>();
 
 function resolveProjectFavicon(workspaceRoot: string | undefined, faviconPath: string | null | undefined): string | null {
@@ -100,7 +100,7 @@ class Provider implements OAuthClientProvider {
   }
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: "T3Annotate",
+      client_name: "T3 Annotate",
       redirect_uris: [this.redirect],
       grant_types: ["authorization_code"],
       response_types: ["code"],
@@ -177,7 +177,7 @@ export class T3 {
       // A redirect here means the saved tokens were rejected; sign-in is a separate, explicit step.
     });
     const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { authProvider: provider });
-    const client = new Client({ name: "T3Annotate", version: "0.1.0" });
+    const client = new Client({ name: "T3 Annotate", version: "0.1.0" });
     try {
       await client.connect(transport);
     } catch (error) {
@@ -199,16 +199,19 @@ export class T3 {
    * Opens T3's approval page in the browser and waits for the redirect back to a loopback port.
    * You pick the access level there; Full access is needed to send to full-access threads.
    */
-  signIn(): Promise<void> {
+  signIn(onCode?: (code: PairingCode | null) => void): Promise<void> {
     if (this.signingIn) return this.signingIn;
-    this.signingIn = this.runSignIn().finally(() => {
+    this.signingIn = this.runSignIn(onCode).finally(() => {
       this.signingIn = null;
     });
     return this.signingIn;
   }
 
-  private async runSignIn(): Promise<void> {
+  private async runSignIn(onCode?: (code: PairingCode | null) => void): Promise<void> {
     const origin = t3Origin();
+    // Make the code up front, so it's on the clipboard before the approval page opens.
+    const pairing = await createPairingCode();
+    onCode?.(pairing);
     const state = randomBytes(16).toString("hex");
     let resolveCode!: (code: string) => void;
     let rejectCode!: (error: Error) => void;
@@ -227,8 +230,8 @@ export class T3 {
       const ok = code && url.searchParams.get("state") === state;
       res.writeHead(ok ? 200 : 400, { "content-type": "text/html; charset=utf-8" });
       res.end(
-        `<!doctype html><meta charset="utf-8"><title>T3Annotate</title><body style="font:15px system-ui;background:#0b0b0c;color:#eee;display:grid;place-items:center;height:100vh;margin:0">${
-          ok ? "T3Annotate is connected to T3 Code. You can close this tab." : `Sign-in failed: ${error ?? "bad state"}`
+        `<!doctype html><meta charset="utf-8"><title>T3 Annotate</title><body style="font:15px system-ui;background:#0b0b0c;color:#eee;display:grid;place-items:center;height:100vh;margin:0">${
+          ok ? "T3 Annotate is connected to T3 Code. You can close this tab." : `Sign-in failed: ${error ?? "bad state"}`
         }</body>`,
       );
       if (ok) resolveCode(code);
@@ -255,7 +258,7 @@ export class T3 {
       provider.state = () => state;
       provider.invalidateCredentials("tokens");
       const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { authProvider: provider });
-      const client = new Client({ name: "T3Annotate", version: "0.1.0" });
+      const client = new Client({ name: "T3 Annotate", version: "0.1.0" });
       try {
         await client.connect(transport);
         this.client = client; // already authorised (should not happen after invalidating)
@@ -384,6 +387,36 @@ export class T3 {
 }
 
 /** Text-only fallback through the T3 CLI (`t3 thread send <id> -`, message on stdin). */
+export interface PairingCode {
+  code: string;
+  expiresAt: string | null;
+}
+
+/**
+ * A one-time sign-in code from the local T3 server (`t3 auth pairing create`), for T3's approval
+ * page when the browser isn't signed in to T3. Valid 10 minutes. Null if the t3 CLI isn't there.
+ */
+export function createPairingCode(): Promise<PairingCode | null> {
+  const t3 = join(t3Home(), "bin", process.platform === "win32" ? "t3.cmd" : "t3");
+  if (!existsSync(t3)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    // t3.cmd runs through the shell, so the label is quoted to keep its spaces.
+    const child = spawn(t3, ["auth", "pairing", "create", "--ttl", "10m", "--label", '"T3 Annotate sign-in"'], {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      shell: process.platform === "win32",
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += String(d)));
+    child.stderr.on("data", (d) => (out += String(d)));
+    child.once("error", () => resolve(null));
+    child.once("exit", () => {
+      const code = /Token:\s*(\S+)/.exec(out)?.[1];
+      resolve(code ? { code, expiresAt: /Expires at:\s*(\S+)/.exec(out)?.[1] ?? null } : null);
+    });
+  });
+}
+
 export function sendViaCli(threadId: string, message: string): Promise<void> {
   const t3 = join(t3Home(), "bin", process.platform === "win32" ? "t3.cmd" : "t3");
   return new Promise((resolve, reject) => {

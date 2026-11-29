@@ -14,7 +14,7 @@ export type MouseButton = "x1" | "x2" | "middle" | "right";
 export interface HookConfig {
   /** Laser trigger: a mouse button, "key" for a keyboard key, or "none" (shortcut watching only). */
   trigger: MouseButton | "key" | "none";
-  /** Mouse buttons bound to T3Annotate shortcuts: each press is reported and swallowed. */
+  /** Mouse buttons bound to T3 Annotate shortcuts: each press is reported and swallowed. */
   watch?: MouseButton[];
   /** Windows virtual-key code when trigger is "key". */
   vk?: number;

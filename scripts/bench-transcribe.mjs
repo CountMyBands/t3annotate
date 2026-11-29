@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as speech from "transcribe-cpp";
-const modelPath = join(process.env.APPDATA, "T3Annotate", "models", "parakeet-tdt-0.6b-v3-Q8_0.gguf");
+const modelPath = join(process.env.APPDATA, "t3annotate", "models", "parakeet-tdt-0.6b-v3-Q8_0.gguf");
 const buf = readFileSync(process.argv[2]);
 const pcm = new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
 for (const pick of ["gpu", "cpu"]) {

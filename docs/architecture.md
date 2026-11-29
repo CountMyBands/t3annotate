@@ -1,6 +1,6 @@
 # How it works
 
-T3Annotate is an Electron app (Electron, electron-vite, React, Tailwind and Base UI, the same stack as T3 Code). It runs in the tray and has four kinds of window, all from one renderer bundle routed by `?view=`:
+T3 Annotate is an Electron app (Electron, electron-vite, React, Tailwind and Base UI, the same stack as T3 Code). It runs in the tray and has four kinds of window, all from one renderer bundle routed by `?view=`:
 
 | Window | What it is |
 | ------ | ---------- |
@@ -10,7 +10,7 @@ T3Annotate is an Electron app (Electron, electron-vite, React, Tailwind and Base
 
 ## One annotation, start to finish
 
-1. **Start.** The global shortcut (Electron `globalShortcut`, or a mouse-button hook for mouse shortcuts) starts a session folder in `%APPDATA%\T3Annotate\sessions\<date>\`.
+1. **Start.** The global shortcut (Electron `globalShortcut`, or a mouse-button hook for mouse shortcuts) starts a session folder in `%APPDATA%\t3annotate\sessions\<date>\`.
 2. **Record.** `ffmpeg` captures the display with Desktop Duplication (`ddagrab`, NVENC with an x264 fallback). The pill records the mic with `MediaRecorder` (webm/opus). Both start times are logged with `Date.now()` so they can be lined up afterwards.
 3. **Point.** `hookWorker` (a child process with Windows low-level mouse and keyboard hooks via koffi) reports the laser trigger and cursor. It swallows the trigger so the app underneath doesn't see it, and only runs while recording. Hold and toggle modes live in `triggerState.ts`.
 4. **Finish.** ffmpeg stops (its start time is the stop time minus the video length), the audio is decoded to 16 kHz PCM, and `speechWorker` transcribes it with Parakeet (transcribe-cpp, Vulkan on the GPU or the CPU), cutting long speech into pieces with Silero voice detection. Every word gets a timestamp.

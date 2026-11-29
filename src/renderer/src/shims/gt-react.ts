@@ -1,4 +1,4 @@
-// T3 Code's components translate strings with gt-react. T3Annotate is English-only,
+// T3 Code's components translate strings with gt-react. T3 Annotate is English-only,
 // so this stand-in returns strings unchanged.
 type Vars = Record<string, unknown>;
 

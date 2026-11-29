@@ -1,11 +1,11 @@
-/* T3Annotate's stylesheet: T3 Code's whole index.css, plus overlay tweaks.
-   T3 sizes controls for desktop at sm (>=640px); T3Annotate's windows are small but always
+/* T3 Annotate's stylesheet: T3 Code's whole index.css, plus overlay tweaks.
+   T3 sizes controls for desktop at sm (>=640px); T3 Annotate's windows are small but always
    desktop, so the sm breakpoint starts at 0 and controls get T3's desktop sizes. */
 @import "./t3.css";
 
 @theme {
   --breakpoint-sm: 0rem;
-  /* The laser red: T3Annotate's one signature colour (overlay trail, recording dot, laser notes). */
+  /* The laser red: T3 Annotate's one signature colour (overlay trail, recording dot, laser notes). */
   --color-laser: oklch(0.65 0.23 22);
   --ease-t3annotate: cubic-bezier(0.22, 1, 0.36, 1);
 }

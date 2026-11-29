@@ -1,4 +1,4 @@
-// T3Annotate main process: tray, global hotkey, overlay + pill windows, and the walkthrough
+// T3 Annotate main process: tray, global hotkey, overlay + pill windows, and the walkthrough
 // state machine (record → transcribe → review → send).
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
 import { createServer } from "node:http";
@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import {
   app,
   BrowserWindow,
+  clipboard,
   globalShortcut,
   ipcMain,
   Menu,
@@ -45,6 +46,7 @@ import { audioToPcm, brief, extractFrames, muxAudio, pcmStats, removeQuietly, tr
 import { ScreenRecorder } from "./recorder";
 import { getSettings, saveSettings, type Settings } from "./settings";
 import { Speech } from "./speech";
+import { createPairingCode, type PairingCode } from "./t3";
 import { allowedIconPaths, hasSavedTokens, savedTokensAt, sendViaCli, T3, t3Origin, UnauthorizedError } from "./t3";
 
 const TEST = process.env.T3ANNOTATE_TEST === "1";
@@ -52,6 +54,10 @@ const TEST_AUDIO = process.env.T3ANNOTATE_TEST_AUDIO;
 /** Screenshots/tests only: let screen capture see the pill. */
 const PILL_VISIBLE_TO_CAPTURE = process.env.T3ANNOTATE_PILL_CAPTURABLE === "1";
 
+// Like T3 Code ("T3 Code" on screen, a lowercase slug on disk): the name people see has a
+// space, the data folder is %APPDATA%/t3annotate.
+// An explicit --user-data-dir (clean test profiles) still wins.
+if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", join(app.getPath("appData"), "t3annotate"));
 if (!app.requestSingleInstanceLock()) app.exit(0);
 const logFile = installFileLog(join(app.getPath("userData"), "logs"));
 app.setAppUserModelId("dev.t3annotate");
@@ -168,7 +174,7 @@ function createPill(): BrowserWindow {
     focusable: false,
     skipTaskbar: true,
     hasShadow: false,
-    title: "T3Annotate",
+    title: "T3 Annotate",
     webPreferences: webPreferences(),
   });
   win.setAlwaysOnTop(true, "screen-saver", 1);
@@ -673,7 +679,7 @@ async function send(request: SendRequest): Promise<SendResult> {
 
 /** Sends an earlier walkthrough again, from History, with the notes as they were last sent. */
 async function resend(dir: string, target: { threadId: string; threadTitle: string }): Promise<SendResult> {
-  if (!normalize(dir).startsWith(normalize(sessionsDir()))) return { ok: false, error: "Not a T3Annotate recording." };
+  if (!normalize(dir).startsWith(normalize(sessionsDir()))) return { ok: false, error: "Not a T3 Annotate recording." };
   let meta: {
     id?: string;
     title?: string | null;
@@ -724,6 +730,24 @@ function markSent(
     console.error("[send] could not update session.json", error);
   }
   notifyHome();
+}
+
+/**
+ * Signs in to T3 Code. T3's approval page asks for a one-time code when the browser isn't signed
+ * in to T3, so T3 Annotate makes one, copies it to the clipboard and shows it until sign-in ends.
+ */
+async function signInToT3(): Promise<void> {
+  const show = (code: PairingCode | null) => {
+    if (code) clipboard.writeText(code.code);
+    for (const win of [home, pill]) if (win && !win.isDestroyed()) win.webContents.send("t3:pairingCode", code);
+  };
+  try {
+    await t3.signIn(show);
+  } finally {
+    show(null);
+    updateTray();
+    notifyHome();
+  }
 }
 
 // ── Home window ────────────────────────────────────────────────────────────────────────
@@ -805,7 +829,7 @@ const registered: Record<"start" | "cancel", string | null> = { start: null, can
 function applyHotkey(next: string, which: "start" | "cancel" = "start"): void {
   if (next === registered[which]) return;
   const other = registered[which === "start" ? "cancel" : "start"];
-  if (next && next === other) throw new Error("That shortcut is already used by the other T3Annotate shortcut.");
+  if (next && next === other) throw new Error("That shortcut is already used by the other T3 Annotate shortcut.");
   const action = which === "start" ? () => void toggle() : () => void cancelWalkthrough();
   const nextButton = mouseShortcutButton(next);
   const s = getSettings();
@@ -904,9 +928,7 @@ function wireIpc(): void {
   });
   ipcMain.handle("threads:list", () => listThreads());
   ipcMain.handle("t3:signIn", async () => {
-    await t3.signIn();
-    updateTray();
-    notifyHome();
+    await signInToT3();
     return listThreads();
   });
   ipcMain.handle("session:send", (_e, request: SendRequest) => send(request));
@@ -963,8 +985,7 @@ function wireIpc(): void {
     return overview();
   });
   ipcMain.handle("home:signIn", async () => {
-    await t3.signIn();
-    updateTray();
+    await signInToT3();
     void listThreads(); // refresh the thread cache for the review card
     return overview();
   });
@@ -1008,22 +1029,18 @@ function updateTray(): void {
   const recording = pillState.phase === "recording";
   tray.setImage(trayIcon(recording));
   const hotkey = hotkeyLabel();
-  tray.setToolTip(recording ? "T3Annotate: recording" : `T3Annotate: ${hotkey} to start an annotation`);
+  tray.setToolTip(recording ? "T3 Annotate: recording" : `T3 Annotate: ${hotkey} to start an annotation`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Open T3Annotate", click: openHome },
+      { label: "Open T3 Annotate", click: openHome },
       { label: recording ? `Finish annotation (${hotkey})` : `Start annotation (${hotkey})`, click: () => void toggle() },
       { type: "separator" },
       {
         label: hasSavedTokens() ? "Signed in to T3 · sign in again" : "Sign in to T3…",
-        click: () =>
-          void t3.signIn().then(
-            () => {
-              updateTray();
-              notifyHome();
-            },
-            (e) => console.error(e),
-          ),
+        click: () => {
+          openHome();
+          void signInToT3().catch((e) => console.error(e));
+        },
       },
       { label: "Open recordings folder", click: () => void shell.openPath(sessionsDir()) },
       {
@@ -1037,7 +1054,7 @@ function updateTray(): void {
       },
       { label: "Open settings file", click: () => void shell.openPath(join(dataDir(), "settings.json")) },
       { type: "separator" },
-      { label: "Quit T3Annotate", click: () => app.quit() },
+      { label: "Quit T3 Annotate", click: () => app.quit() },
     ]),
   );
 }
@@ -1096,7 +1113,7 @@ function startTestControl(): void {
       }
       if (url.pathname === "/signIn") {
         // Starts sign-in in the background; the reply carries T3's authorize URL.
-        void t3.signIn().then(
+        void signInToT3().then(
           () => console.log("[t3] signed in"),
           (e) => console.error("[t3] sign-in failed", e),
         );
@@ -1107,6 +1124,14 @@ function startTestControl(): void {
         openHome();
         if (json.width && home) home.setSize(json.width, json.height);
         return reply({ ok: true });
+      }
+      if (url.pathname === "/emit") {
+        // Sends an event to the windows, to check how the UI shows it.
+        for (const win of [home, pill]) if (win && !win.isDestroyed()) win.webContents.send(json.channel, json.payload);
+        return reply({ ok: true });
+      }
+      if (url.pathname === "/pairing") {
+        return reply(await createPairingCode());
       }
       if (url.pathname === "/displays") {
         return reply(screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor })));
@@ -1124,7 +1149,7 @@ function startTestControl(): void {
 let quitting = false;
 
 app.on("second-instance", () => openHome());
-// No window opens other windows or navigates away from T3Annotate's own pages.
+// No window opens other windows or navigates away from T3 Annotate's own pages.
 app.on("web-contents-created", (_e, contents) => {
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.on("will-navigate", (event, url) => {
@@ -1186,7 +1211,7 @@ void app.whenReady().then(() => {
     applyHotkey(hotkey);
   } catch (error) {
     console.error(errorText(error));
-    tray.displayBalloon?.({ title: "T3Annotate", content: `${errorText(error)} Pick another one in T3Annotate > Configuration.` });
+    tray.displayBalloon?.({ title: "T3 Annotate", content: `${errorText(error)} Pick another one in T3 Annotate > Configuration.` });
   }
 
   if (modelsPresent()) loadSpeech();

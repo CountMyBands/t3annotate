@@ -33,7 +33,7 @@ export function SetupBanner() {
     <section className="flex flex-col gap-3 rounded-xl border border-border/60 bg-card/40 p-4 shadow-xs/5">
       <div>
         <h2 className="font-semibold text-base">Finish setting up</h2>
-        <p className="mt-0.5 text-xs text-muted-foreground">T3Annotate needs these before it can record an annotation.</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">T3 Annotate needs these before it can record an annotation.</p>
       </div>
 
       {setup.models !== "ready" ? (

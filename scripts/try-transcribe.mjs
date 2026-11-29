@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as speech from "transcribe-cpp";
 
-const modelPath = join(process.env.APPDATA, "T3Annotate", "models", "parakeet-tdt-0.6b-v3-Q8_0.gguf");
+const modelPath = join(process.env.APPDATA, "t3annotate", "models", "parakeet-tdt-0.6b-v3-Q8_0.gguf");
 const backends = speech.getAvailableBackends();
 console.log("backends:", backends.map((b) => `${b.kind}/${b.deviceType}/${b.name}`).join(", "));
 

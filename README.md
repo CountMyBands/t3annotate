@@ -1,24 +1,24 @@
 <p align="center">
-  <img src="./build/icon.png" width="80" height="80" alt="T3Annotate logo" />
+  <img src="./build/icon.png" width="80" height="80" alt="T3 Annotate logo" />
 </p>
 
-<h1 align="center">T3Annotate</h1>
+<h1 align="center">T3 Annotate</h1>
 
 <p align="center">Point at your screen with a laser, talk over it, and send it to a T3 Code thread.</p>
 
 <p align="center">
-  <a href="https://github.com/CountMyBands/T3Annotate/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://github.com/CountMyBands/t3annotate/releases/latest"><strong>Download</strong></a> ·
   <a href="./docs/README.md">Docs</a> ·
-  <a href="https://github.com/CountMyBands/T3Annotate/releases">Releases</a>
+  <a href="https://github.com/CountMyBands/t3annotate/releases">Releases</a>
 </p>
 
 <p align="center">
-  <img src="./.github/readme/hero.png" width="100%" alt="The T3Annotate window: recent annotations, shortcuts and setup" />
+  <img src="./.github/readme/hero.png" width="100%" alt="The T3 Annotate window: recent annotations, shortcuts and setup" />
 </p>
 
-> **Unofficial.** T3Annotate is an independent companion app for [T3 Code](https://t3.codes). It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" is a trademark of T3 Tools, Inc.
+> **Unofficial.** T3 Annotate is an independent companion app for [T3 Code](https://t3.codes). It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" is a trademark of T3 Tools, Inc.
 
-T3Annotate turns "look at this" into a message your coding agent can act on. Press a shortcut, hold a mouse button and circle things on screen while you talk, then press the shortcut again. Each circle becomes a picture of that moment, paired with what you were saying while you drew it, and lands in the T3 Code thread you pick.
+T3 Annotate turns "look at this" into a message your coding agent can act on. Press a shortcut, hold a mouse button and circle things on screen while you talk, then press the shortcut again. Each circle becomes a picture of that moment, paired with what you were saying while you drew it, and lands in the T3 Code thread you pick.
 
 It was built for playtesting games: walk through your game, circle the health bar that's too small and the buttons that overlap, and send the whole list to the agent working on it.
 
@@ -35,7 +35,7 @@ It was built for playtesting games: walk through your game, circle the health ba
 
 **Requirements:** Windows 10 or 11 (x64) and [T3 Code](https://t3.codes) running on the same PC.
 
-1. Download `T3Annotate-Setup.exe` from the [latest release](https://github.com/CountMyBands/T3Annotate/releases/latest) and run it.
+1. Download `T3-Annotate-<version>-x64.exe` from the [latest release](https://github.com/CountMyBands/t3annotate/releases/latest) and run it.
 2. On first launch, **Download** the speech model (about 740 MB) from the Home page.
 3. Install ffmpeg, which records the screen, if you don't have it:
 
@@ -45,7 +45,7 @@ It was built for playtesting games: walk through your game, circle the health ba
 
 4. Open **T3 Code** in the sidebar and **Sign in**. In the browser page, choose **Full access** and approve.
 
-T3Annotate updates itself: when a new version is out, the button in the bottom-left corner downloads it, then restarts to install.
+T3 Annotate updates itself: when a new version is out, the button in the bottom-left corner downloads it, then restarts to install.
 
 > The installer is not code-signed yet, so Windows SmartScreen may warn the first time. Choose **More info**, then **Run anyway**.
 
@@ -76,4 +76,4 @@ The source code is licensed under the [MIT License](./LICENSE). The UI component
 
 ## Trademarks
 
-T3Annotate is unofficial. "T3 Code", "T3" and the T3 logo are trademarks of T3 Tools, Inc., used here only to describe what T3Annotate works with. The MIT license does not grant rights to any of those marks. See T3 Code's [trademark policy](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md).
+T3 Annotate is unofficial. "T3 Code", "T3" and the T3 logo are trademarks of T3 Tools, Inc., used here only to describe what T3 Annotate works with. The MIT license does not grant rights to any of those marks. See T3 Code's [trademark policy](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Screenshots every T3Annotate screen into one folder, for before/after design reviews.
+# Screenshots every T3 Annotate screen into one folder, for before/after design reviews.
 # Usage: scripts/capture-ui.sh <outDir>. Builds, restarts in test mode, never touches the real mouse.
 set -e
 cd "$(dirname "$0")/.."

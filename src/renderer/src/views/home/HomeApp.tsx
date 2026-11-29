@@ -120,7 +120,7 @@ export function HomeApp() {
           <div className="p-2">
             <div className="flex h-10 items-center gap-2 ps-[var(--sidebar-row-content-inset)]">
               <img src={logoUrl} alt="" className="size-5 shrink-0" draggable={false} />
-              <span className="font-medium text-sm">T3Annotate</span>
+              <span className="whitespace-nowrap font-medium text-sm">T3 Annotate</span>
               <span className="flex-1 font-mono text-xs text-muted-foreground">{overview.version}</span>
               <UpdateButton />
             </div>

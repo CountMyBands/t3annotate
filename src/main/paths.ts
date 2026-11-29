@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { app } from "electron";
 
-/** %APPDATA%\T3Annotate — settings, models, auth and recorded sessions. */
+/** %APPDATA%\t3annotate — settings, models, auth and recorded sessions. */
 export const dataDir = (): string => app.getPath("userData");
 export const modelsDir = (): string => ensure(join(dataDir(), "models"));
 export const sessionsDir = (): string => ensure(join(dataDir(), "sessions"));

@@ -1,4 +1,4 @@
-// Copied from T3 Code (apps/web/src/lib/utils.ts, MIT) — only the class-name helper T3Annotate needs.
+// Copied from T3 Code (apps/web/src/lib/utils.ts, MIT) — only the class-name helper T3 Annotate needs.
 import { type CxOptions, cx } from "class-variance-authority";
 import { extendTailwindMerge } from "tailwind-merge";
 

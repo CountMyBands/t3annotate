@@ -1,6 +1,6 @@
 {
   "name": "t3annotate",
-  "productName": "T3Annotate",
+  "productName": "T3 Annotate",
   "version": "0.1.0",
   "private": true,
   "description": "Point at your screen with a laser, talk over it, and send it to a T3 Code thread. Unofficial companion app for T3 Code.",
@@ -48,16 +48,16 @@
     "esbuild@0.28.2": true
   },
   "license": "MIT",
-  "author": "T3Annotate contributors",
-  "homepage": "https://github.com/CountMyBands/T3Annotate",
+  "author": "T3 Annotate contributors",
+  "homepage": "https://github.com/CountMyBands/t3annotate",
   "repository": {
     "type": "git",
-    "url": "https://github.com/CountMyBands/T3Annotate.git"
+    "url": "https://github.com/CountMyBands/t3annotate.git"
   },
   "build": {
     "appId": "dev.t3annotate",
-    "productName": "T3Annotate",
-    "copyright": "Copyright (c) 2026 T3Annotate contributors",
+    "productName": "T3 Annotate",
+    "copyright": "Copyright (c) 2026 T3 Annotate contributors",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -81,20 +81,21 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "executableName": "t3annotate"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "T3Annotate-Setup-${version}.${ext}",
-      "shortcutName": "T3Annotate",
+      "artifactName": "T3-Annotate-${version}-${arch}.${ext}",
+      "shortcutName": "T3 Annotate",
       "deleteAppDataOnUninstall": false
     },
     "publish": [
       {
         "provider": "github",
         "owner": "CountMyBands",
-        "repo": "T3Annotate",
+        "repo": "t3annotate",
         "releaseType": "release"
       }
     ]

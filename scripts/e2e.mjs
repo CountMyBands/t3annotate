@@ -1,4 +1,4 @@
-// End-to-end walkthrough test against a running T3Annotate started with
+// End-to-end walkthrough test against a running T3 Annotate started with
 //   T3ANNOTATE_TEST=1 T3ANNOTATE_ALLOW_INJECTED=1 T3ANNOTATE_TEST_AUDIO=<wav>
 // It starts a walkthrough, draws two laser circles with real (injected) side-button input
 // while the TTS clip plays as the "mic", finishes, and waits for the review card.

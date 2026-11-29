@@ -10,7 +10,7 @@ npm test           # unit tests (Vitest)
 npm run dist       # installer in dist\
 ```
 
-`T3Annotate.cmd` builds and starts the app without a dev server.
+`t3annotate.cmd` builds and starts the app without a dev server.
 
 ## Icons
 

@@ -11,6 +11,7 @@ import { cn } from "~/lib/utils";
 import type { Annotation, ReviewSession, SendResult, ThreadListResult, ThreadOption } from "../../../shared/types";
 import { ProjectIcon } from "~/components/ProjectIcon";
 import { ThreadCombobox } from "./ThreadCombobox";
+import { PairingCode, usePairingCode } from "./PairingCode";
 
 const DEFAULT_TITLE = "New annotation";
 
@@ -28,6 +29,7 @@ export function ReviewCard({ session }: { session: ReviewSession }) {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
+  const pairing = usePairingCode();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState(DEFAULT_TITLE);
@@ -232,6 +234,7 @@ export function ReviewCard({ session }: { session: ReviewSession }) {
               {signingIn ? "Waiting for browser…" : "Sign in"}
             </Button>
           </div>
+          {pairing ? <PairingCode pairing={pairing} className="mt-2" /> : null}
         </div>
       ) : null}
 

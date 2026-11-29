@@ -1,10 +1,10 @@
 # Privacy
 
-T3Annotate records your screen and microphone, so here is exactly what happens to that data.
+T3 Annotate records your screen and microphone, so here is exactly what happens to that data.
 
 ## Stored on your PC
 
-Everything lives in `%APPDATA%\T3Annotate`:
+Everything lives in `%APPDATA%\t3annotate`:
 
 | Path | Contents |
 | ---- | -------- |
@@ -22,4 +22,4 @@ Recordings stay until you delete them (History, or Configuration > Keep recordin
 - **To Hugging Face**, once: the speech model download.
 - **To GitHub**: update checks and update downloads.
 
-Transcription runs on your PC. Nothing you say is sent to a speech service, and T3Annotate has no analytics or telemetry.
+Transcription runs on your PC. Nothing you say is sent to a speech service, and T3 Annotate has no analytics or telemetry.

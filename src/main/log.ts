@@ -1,4 +1,4 @@
-// Mirrors console output into %APPDATA%\T3Annotate\logs\main.log (rotated at 5 MB), so problems on
+// Mirrors console output into %APPDATA%\t3annotate\logs\main.log (rotated at 5 MB), so problems on
 // other PCs can be diagnosed from a file. Also records crashes that would otherwise vanish.
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";

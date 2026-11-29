@@ -28,6 +28,7 @@ import type { Overview, SendResult, SessionSummary, ThreadListResult, ThreadOpti
 import { ProjectIcon } from "~/components/ProjectIcon";
 import { ThreadCombobox } from "../ThreadCombobox";
 import { SetupBanner } from "./SetupBanner";
+import { PairingCode, usePairingCode } from "../PairingCode";
 import type { HomeApi } from "./HomeApp";
 import { LevelMeter, MicSelect, useMicLevel, type MicDevice } from "./mic";
 import { fileUrl, fmtDuration, fmtWhen, hotkeyLabel, PageHeader, SettingsRow, SettingsSection } from "./parts";
@@ -694,7 +695,7 @@ export function ConfigurationPage({ api }: { api: HomeApi }) {
         />
         <SettingsRow
           title="Keep recordings"
-          description="Older recordings are deleted when T3Annotate starts. 0 keeps them forever."
+          description="Older recordings are deleted when T3 Annotate starts. 0 keeps them forever."
           control={<NumberSetting value={s.keepDays} min={0} max={3650} step={1} unit="days" onCommit={(keepDays) => void set({ keepDays })} />}
         />
       </SettingsSection>
@@ -730,7 +731,7 @@ export function ConfigurationPage({ api }: { api: HomeApi }) {
         />
         <SettingsRow
           title="Logs"
-          description="What T3Annotate did, for reporting a problem."
+          description="What T3 Annotate did, for reporting a problem."
           control={
             <Button size="sm" variant="outline" onClick={() => window.t3annotate.send("home:openLogs")}>
               <FolderOpenIcon /> Open log
@@ -1015,6 +1016,7 @@ export function SpeechPage({ api }: { api: HomeApi }) {
 
 export function T3Page({ api }: { api: HomeApi }) {
   const { t3 } = api.overview;
+  const pairing = usePairingCode();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async (channel: string) => {
@@ -1052,6 +1054,7 @@ export function T3Page({ api }: { api: HomeApi }) {
             )
           }
         >
+          {pairing ? <PairingCode pairing={pairing} /> : null}
           {error ? <p className="text-xs break-words text-destructive-foreground">{error}</p> : null}
         </SettingsRow>
         <SettingsRow title="Server" description="The T3 Code server running on this PC." control={<span className="font-mono text-xs text-muted-foreground">{t3.origin}</span>} />
