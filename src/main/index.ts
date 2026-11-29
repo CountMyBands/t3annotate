@@ -2,6 +2,7 @@
 // state machine (record → transcribe → review → send).
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
 import { createServer } from "node:http";
+import { hostname } from "node:os";
 import { basename, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -673,7 +674,7 @@ async function deliver(
   saveSettings({ lastThreadId: target.threadId });
 
   if (server.signedIn) {
-    const message = brief({ ...base, attached, inlinePaths: false });
+    const message = brief({ ...base, attached, inlinePaths: false, recordedOn: server.isLocal ? undefined : hostname() });
     try {
       await server.sendWithImages(
         target.threadId,

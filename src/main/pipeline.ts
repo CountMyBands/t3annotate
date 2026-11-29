@@ -93,6 +93,8 @@ export interface BriefInput {
   attached: Annotation[];
   /** When images can't be attached, frames are listed by path instead. */
   inlinePaths: boolean;
+  /** Set when the thread is on another device: the video and transcript stay on the PC that recorded them. */
+  recordedOn?: string;
 }
 
 export function brief(input: BriefInput): string {
@@ -112,6 +114,7 @@ export function brief(input: BriefInput): string {
   return [
     header,
     ...(lines.length ? lines : ["(no notes)"]),
+    ...(input.recordedOn ? [`Video and full transcript are on ${input.recordedOn} (the PC that recorded this), not this machine:`] : []),
     `Video: ${input.videoPath}`,
     `Full transcript: ${input.transcriptPath}`,
   ].join("\n");
