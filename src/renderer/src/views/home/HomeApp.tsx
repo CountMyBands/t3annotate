@@ -20,7 +20,7 @@ import { MicSelect, useMicDevices } from "./mic";
 import { ConfigurationPage, HistoryPage, HomePage, SoundPage, SpeechPage, T3Page, VocabularyPage } from "./pages";
 import logoUrl from "~/assets/logo.svg";
 import { SidebarItem } from "./parts";
-import { UpdateButton } from "./UpdateButton";
+import { UpdateCorner } from "./UpdateButton";
 
 export type Page = "home" | "history" | "vocabulary" | "configuration" | "sound" | "speech" | "t3";
 
@@ -125,10 +125,7 @@ export function HomeApp() {
           </nav>
           <div className="p-2">
             {/* Version and updates, like T3 Code's sidebar corner. */}
-            <div className="flex h-10 items-center ps-[var(--sidebar-row-content-inset)]">
-              <span className="flex-1 text-xs text-muted-foreground tabular-nums">Version {overview.version}</span>
-              <UpdateButton />
-            </div>
+            <UpdateCorner />
           </div>
         </aside>
       ) : null}
