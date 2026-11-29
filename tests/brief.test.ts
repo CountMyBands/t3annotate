@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { brief } from "../src/main/pipeline";
 import type { Annotation } from "../src/shared/types";
 
-const note: Annotation = { id: "1", startMs: 2000, endMs: 6000, text: "circle this", laser: true, where: "centre", frame: "1.jpg" };
+const note: Annotation = { id: "1", startMs: 2000, endMs: 6000, text: "circle this", laser: true, where: "centre", frame: "1.jpg", frameMs: 4000 };
 const base = {
   durationMs: 13000,
   app: "chrome.exe",
