@@ -22,6 +22,8 @@ export interface Settings {
   /** Speech with no laser stroke becomes its own note. */
   includeUnpointed: boolean;
   pillPosition: "bottom" | "top";
+  /** Where the pill was dragged: its bottom centre, as fractions of the screen. null = pillPosition. */
+  pillAnchor: { x: number; y: number } | null;
   /** Short tones when recording starts and stops. */
   soundCues: boolean;
   /** Recordings older than this are deleted at startup; 0 keeps them forever. */
@@ -54,6 +56,7 @@ const DEFAULTS: Settings = {
   laserWidth: "medium",
   includeUnpointed: true,
   pillPosition: "bottom",
+  pillAnchor: null,
   soundCues: false,
   keepDays: 0,
   framerate: 30,

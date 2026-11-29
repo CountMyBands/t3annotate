@@ -93,8 +93,10 @@ export interface BriefInput {
   attached: Annotation[];
   /** When images can't be attached, frames are listed by path instead. */
   inlinePaths: boolean;
-  /** Set when the thread is on another device: the video and transcript stay on the PC that recorded them. */
+  /** Set when the thread is on another device: names the PC that recorded this. */
   recordedOn?: string;
+  /** Names the video and transcript were attached under, when they were. */
+  attachedFiles?: { video?: string; transcript?: string };
 }
 
 export function brief(input: BriefInput): string {
@@ -114,10 +116,18 @@ export function brief(input: BriefInput): string {
   return [
     header,
     ...(lines.length ? lines : ["(no notes)"]),
-    ...(input.recordedOn ? [`Video and full transcript are on ${input.recordedOn} (the PC that recorded this), not this machine:`] : []),
-    `Video: ${input.videoPath}`,
-    `Full transcript: ${input.transcriptPath}`,
+    ...fileLines(input),
   ].join("\n");
+}
+
+function fileLines(input: BriefInput): string[] {
+  const { video, transcript } = input.attachedFiles ?? {};
+  // Files left behind on another PC are named with that PC, so nobody looks for them here.
+  const where = input.recordedOn ? ` (on ${input.recordedOn}, the PC that recorded this)` : "";
+  return [
+    video ? `Video: attached (${video})` : `Video${where}: ${input.videoPath}`,
+    transcript ? `Full transcript: attached (${transcript})` : `Full transcript${where}: ${input.transcriptPath}`,
+  ];
 }
 
 export function writeJson(path: string, value: unknown): void {

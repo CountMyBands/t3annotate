@@ -355,7 +355,14 @@ function SessionRow({
     if (!target) return;
     setSending(true);
     setResult(null);
-    const r = (await window.t3annotate.invoke("home:resend", s.dir, target.id, target.title, target.serverUrl)) as SendResult;
+    const r = (await window.t3annotate.invoke(
+      "home:resend",
+      s.dir,
+      target.newThread ? "" : target.id,
+      target.newThread ? `New thread in ${target.projectTitle}` : target.title,
+      target.serverUrl,
+      target.newThread ? target.projectId : undefined,
+    )) as SendResult;
     setSending(false);
     if (r.ok) {
       setTarget(null);
@@ -411,9 +418,10 @@ function SessionRow({
           <>
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
               <span className="shrink-0">Send to</span>
+              {target.newThread ? <span className="shrink-0">a new thread in</span> : null}
               <ProjectIcon thread={target} />
-              <span className="truncate font-medium">{target.title}</span>
-              <span className="shrink-0 text-muted-foreground">· {target.projectTitle}</span>
+              <span className="truncate font-medium">{target.newThread ? target.projectTitle : target.title}</span>
+              {target.newThread ? null : <span className="shrink-0 text-muted-foreground">· {target.projectTitle}</span>}
             </span>
             <Button size="xs" variant="ghost" disabled={sending} onClick={() => setTarget(null)}>
               Cancel
@@ -439,7 +447,7 @@ function SessionRow({
                     return (
                       <span key={x.threadId || x.title} className="flex min-w-0 items-center gap-1.5">
                         {t ? <ProjectIcon thread={t} /> : null}
-                        <span className="truncate text-foreground">{x.title}</span>
+                        <span className="truncate text-foreground">{t?.title ?? x.title}</span>
                         {i < sentTo.length - 1 ? <span>,</span> : null}
                       </span>
                     );
@@ -451,6 +459,7 @@ function SessionRow({
             </span>
             <ThreadCombobox
               threads={threads?.threads ?? []}
+              projects={threads?.projects ?? []}
               value={null}
               onChange={setTarget}
               align="end"
@@ -705,12 +714,23 @@ export function ConfigurationPage({ api }: { api: HomeApi }) {
       <SettingsSection title="Overlay">
         <SettingsRow
           title="Pill at the top"
-          description="Off: the recording pill and review card sit at the bottom of the screen."
+          description={
+            s.pillAnchor
+              ? "You moved the pill by dragging it. Reset puts it back at the top or bottom."
+              : "Off: the recording pill and review card sit at the bottom of the screen. Drag them to move them anywhere."
+          }
           control={
-            <Switch
-              checked={s.pillPosition === "top"}
-              onCheckedChange={(on) => void set({ pillPosition: on ? "top" : "bottom" })}
-            />
+            <div className="flex items-center gap-2">
+              {s.pillAnchor ? (
+                <Button size="xs" variant="outline" onClick={() => void set({ pillAnchor: null })}>
+                  Reset position
+                </Button>
+              ) : null}
+              <Switch
+                checked={s.pillPosition === "top"}
+                onCheckedChange={(on) => void set({ pillPosition: on ? "top" : "bottom" })}
+              />
+            </div>
           }
         />
         <SettingsRow

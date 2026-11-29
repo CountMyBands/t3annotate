@@ -26,9 +26,9 @@ It was built for playtesting games: walk through your game, circle the health ba
 
 - **A laser that stays out of the way.** A glowing trail follows your cursor while you hold the trigger and fades when you let go. Your game keeps every other click.
 - **Your words, matched to what you pointed at.** Speech is transcribed on your PC with Parakeet, with a timestamp on every word, so each circle gets the sentence you said while drawing it.
-- **Real screenshots in the thread.** Frames arrive as image attachments, with a timestamped transcript and a link to the full recording.
-- **Nothing leaves your PC except the message.** Recording, transcription and storage are local. The message goes to the T3 Code server you already run.
-- **Out of the frame.** The recording pill is hidden from screen capture, so it never covers what you're showing.
+- **Real screenshots in the thread.** Frames arrive as image attachments, with a timestamped transcript and a link to the full recording. A thread on another device gets the video and transcript attached too.
+- **Nothing leaves your PC except the message.** Recording, transcription and storage are local. The message goes to the T3 Code server the thread is on.
+- **Out of the frame.** While recording, the pill is hidden from screen capture, so it never covers what you're showing. Drag it anywhere; it stays where you leave it.
 - **Configurable.** Shortcuts and the laser trigger take any key or mouse button; hold-to-draw or click-to-toggle; fade, colour, thickness and more.
 
 ## Install
@@ -51,7 +51,7 @@ T3 Annotate updates itself: when a new version is out, the button in the bottom-
 | Start an annotation | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> |
 | Point | Hold the forward side button (Mouse 5) and circle things while you talk |
 | Finish | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> again |
-| Send | Pick a thread, fix any words, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
+| Send | Pick a thread (or type a project name for a new thread), fix any words, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
 
 Everything above can be changed in **Configuration**. Words the transcriber gets wrong, like game or character names, can be fixed for good in **Vocabulary**.
 

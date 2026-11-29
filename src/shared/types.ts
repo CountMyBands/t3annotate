@@ -70,7 +70,7 @@ export interface ThreadOption {
   projectId: string;
   projectTitle: string;
   projectIcon?: ProjectIconSpec | null;
-  /** The project's favicon file on this PC, found the way T3 finds it. */
+  /** The project's favicon file on this PC, found the way T3 finds it (this PC's projects only). */
   projectFavicon?: string | null;
   /** MCP URL of the T3 server (device) the thread lives on. */
   serverUrl?: string;
@@ -79,6 +79,18 @@ export interface ThreadOption {
   pinned: boolean;
   updatedAt: string;
   status?: string;
+  /** Not a thread yet: "New thread in <project>", made when the annotation is sent. */
+  newThread?: boolean;
+}
+
+/** A T3 project a new thread can be made in. */
+export interface ProjectOption {
+  id: string;
+  title: string;
+  icon: ProjectIconSpec | null;
+  favicon: string | null;
+  serverUrl?: string;
+  serverLabel?: string;
 }
 
 export interface ThreadListResult {
@@ -87,6 +99,8 @@ export interface ThreadListResult {
   via: "mcp" | "cli";
   signedIn: boolean;
   lastThreadId: string | null;
+  /** Projects on every signed-in device, for "New thread in …". */
+  projects?: ProjectOption[];
   error?: string;
 }
 
@@ -104,6 +118,8 @@ export interface SendRequest {
   threadTitle: string;
   /** The T3 server the thread lives on. */
   serverUrl?: string;
+  /** Set instead of a real threadId: make a new thread in this project and send there. */
+  newThreadProjectId?: string;
   /** The name typed over "New annotation", if any. */
   title: string | null;
   annotations: Annotation[];
@@ -113,6 +129,8 @@ export interface SendResult {
   ok: boolean;
   via?: "mcp" | "cli";
   images?: number;
+  /** The thread it went to (a new thread's id when one was made). */
+  threadId?: string;
   error?: string;
 }
 
@@ -157,6 +175,8 @@ export interface HomeSettings {
   laserWidth: "thin" | "medium" | "thick";
   includeUnpointed: boolean;
   pillPosition: "bottom" | "top";
+  /** Set once the pill has been dragged somewhere; null puts it back. */
+  pillAnchor: { x: number; y: number } | null;
   soundCues: boolean;
   keepDays: number;
   framerate: number;

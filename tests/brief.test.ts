@@ -19,12 +19,25 @@ describe("brief", () => {
     const text = brief(base);
     expect(text).toContain('"circle this"  (laser, centre) → image 1');
     expect(text).toContain("Video: C:\\rec\\session.mp4");
-    expect(text).not.toContain("not this machine");
+    expect(text).toContain("Full transcript: C:\\rec\\transcript.md");
   });
 
-  it("says which PC has the files when the thread is on another device", () => {
+  it("names the PC that has the files when the thread is on another device", () => {
     const text = brief({ ...base, recordedOn: "GAMING-PC" });
-    expect(text).toContain("Video and full transcript are on GAMING-PC (the PC that recorded this), not this machine:");
-    expect(text).toContain("Video: C:\\rec\\session.mp4");
+    expect(text).toContain("Video (on GAMING-PC, the PC that recorded this): C:\\rec\\session.mp4");
+    expect(text).toContain("Full transcript (on GAMING-PC, the PC that recorded this): C:\\rec\\transcript.md");
+  });
+
+  it("points at attached files instead of paths", () => {
+    const text = brief({ ...base, recordedOn: "GAMING-PC", attachedFiles: { video: "a.mp4", transcript: "a.md" } });
+    expect(text).toContain("Video: attached (a.mp4)");
+    expect(text).toContain("Full transcript: attached (a.md)");
+    expect(text).not.toContain("C:\\rec\\session");
+  });
+
+  it("names the PC only for files that stayed behind", () => {
+    const text = brief({ ...base, recordedOn: "GAMING-PC", attachedFiles: { transcript: "a.md" } });
+    expect(text).toContain("Video (on GAMING-PC, the PC that recorded this): C:\\rec\\session.mp4");
+    expect(text).toContain("Full transcript: attached (a.md)");
   });
 });

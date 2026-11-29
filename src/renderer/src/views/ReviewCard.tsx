@@ -1,5 +1,14 @@
 // The expanded pill: pick a T3 thread, tidy the notes, send.
-import { ChevronRightIcon, ChevronsUpDownIcon, FolderOpenIcon, PencilIcon, LogInIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  ChevronsUpDownIcon,
+  FolderOpenIcon,
+  LogInIcon,
+  PencilIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
@@ -8,7 +17,7 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
-import type { Annotation, ReviewSession, SendResult, ThreadListResult, ThreadOption } from "../../../shared/types";
+import type { Annotation, ProjectOption, ReviewSession, SendResult, ThreadListResult, ThreadOption } from "../../../shared/types";
 import { ProjectIcon } from "~/components/ProjectIcon";
 import { ThreadCombobox } from "./ThreadCombobox";
 import { PairingCode, usePairingCode } from "./PairingCode";
@@ -23,10 +32,11 @@ const fmt = (ms: number) => {
 const frameUrl = (dir: string, frame: string) =>
   `t3annotate://file/${encodeURIComponent(`${dir}\\frames\\${frame}`)}`;
 
-export function ReviewCard({ session }: { session: ReviewSession }) {
+export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSession; pickerSide?: "top" | "bottom" }) {
   const [notes, setNotes] = useState<Annotation[]>(session.annotations);
   const [threads, setThreads] = useState<ThreadListResult | null>(null);
-  const [threadId, setThreadId] = useState<string | null>(null);
+  // A thread, or a "New thread in <project>" choice (made on send).
+  const [picked, setPicked] = useState<ThreadOption | null>(null);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
   const pairing = usePairingCode();
@@ -39,10 +49,10 @@ export function ReviewCard({ session }: { session: ReviewSession }) {
 
   const applyThreads = useCallback((result: ThreadListResult) => {
     setThreads(result);
-    setThreadId((current) => {
-      if (current && result.threads.some((t) => t.id === current)) return current;
-      if (result.lastThreadId && result.threads.some((t) => t.id === result.lastThreadId)) return result.lastThreadId;
-      return null;
+    setPicked((current) => {
+      if (current?.newThread) return current;
+      if (current) return result.threads.find((t) => t.id === current.id) ?? null;
+      return result.threads.find((t) => t.id === result.lastThreadId) ?? null;
     });
   }, []);
 
@@ -67,7 +77,7 @@ export function ReviewCard({ session }: { session: ReviewSession }) {
     }
   };
 
-  const thread = threads?.threads.find((t) => t.id === threadId) ?? null;
+  const thread = picked;
   const images = Math.min(8, notes.filter((n) => n.frame).length);
   const canSend = !!thread && !sending;
 
@@ -77,14 +87,18 @@ export function ReviewCard({ session }: { session: ReviewSession }) {
     setError(null);
     const result = (await window.t3annotate.invoke("session:send", {
       sessionId: session.id,
-      threadId: thread.id,
+      threadId: thread.newThread ? "" : thread.id,
+      newThreadProjectId: thread.newThread ? thread.projectId : undefined,
       title: title.trim() && title.trim() !== DEFAULT_TITLE ? title.trim() : null,
-      threadTitle: thread.title,
+      threadTitle: thread.newThread ? `New thread in ${thread.projectTitle}` : thread.title,
       serverUrl: thread.serverUrl,
       annotations: notes,
     })) as SendResult;
     setSending(false);
-    if (result.ok) window.t3annotate.send("session:sent", thread, result.images ?? 0);
+    const sentTo = thread.newThread
+      ? { ...thread, id: result.threadId ?? thread.id, title: `New thread in ${thread.projectTitle}`, newThread: false }
+      : thread;
+    if (result.ok) window.t3annotate.send("session:sent", sentTo, result.images ?? 0);
     else setError(result.error ?? "Sending failed.");
   }, [thread, sending, session.id, notes, title]);
 
@@ -243,9 +257,11 @@ export function ReviewCard({ session }: { session: ReviewSession }) {
         <div className="min-w-0 flex-1">
           <ThreadPicker
             threads={threads?.threads ?? []}
+            projects={threads?.projects ?? []}
             loading={loadingThreads}
             value={thread}
-            onChange={(t) => setThreadId(t.id)}
+            onChange={setPicked}
+            side={pickerSide}
           />
         </div>
         <Button size="sm" variant="ghost" onClick={() => window.t3annotate.send("session:discard", true)} disabled={sending}>
@@ -340,11 +356,15 @@ function NoteRow({
 
 function ThreadPicker({
   threads,
+  projects,
   loading,
   value,
   onChange,
+  side,
 }: {
   threads: ThreadOption[];
+  projects: ProjectOption[];
+  side: "top" | "bottom";
   loading: boolean;
   value: ThreadOption | null;
   onChange(thread: ThreadOption): void;
@@ -352,9 +372,10 @@ function ThreadPicker({
   return (
     <ThreadCombobox
       threads={threads}
+      projects={projects}
       value={value}
       onChange={onChange}
-      side="top"
+      side={side}
       popupClassName="w-(--anchor-width)"
       trigger={<Button type="button" variant="outline" size="sm" className="w-full justify-start" disabled={loading && !threads.length} />}
     >
@@ -362,6 +383,13 @@ function ThreadPicker({
       {loading && !threads.length ? (
         <span className="flex items-center gap-2 text-muted-foreground">
           <Spinner size="sm" /> Loading threads…
+        </span>
+      ) : value?.newThread ? (
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <PlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0">New thread in</span>
+          <ProjectIcon thread={value} />
+          <span className="truncate font-medium">{value.projectTitle}</span>
         </span>
       ) : value ? (
         <span className="flex min-w-0 flex-1 items-center gap-1.5">

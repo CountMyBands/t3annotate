@@ -21,6 +21,12 @@ export function Pill() {
   const [state, setState] = useState<PillState>({ phase: "hidden" });
   const mic = useMic();
   const rootRef = useRef<HTMLDivElement>(null);
+  // The picker's room sits below the card when the card is near the top of the screen.
+  const [roomBelow, setRoomBelow] = useState(false);
+  useEffect(() => {
+    void window.t3annotate.invoke("pill:getLayout").then((l) => setRoomBelow(!!(l as { roomBelow: boolean }).roomBelow));
+    return window.t3annotate.on("pill:layout", (l) => setRoomBelow(!!(l as { roomBelow: boolean }).roomBelow));
+  }, []);
 
   // Optional start/stop tones (Configuration > Sound cues).
   useEffect(
@@ -86,18 +92,52 @@ export function Pill() {
     };
   }, [state.phase]);
 
+  // Drag the pill or card by any part that isn't a control. Main moves the window with the cursor.
+  useEffect(() => {
+    if (state.phase === "hidden") return;
+    const onDown = (e: PointerEvent) => {
+      const root = rootRef.current;
+      const target = e.target as Element | null;
+      if (e.button !== 0 || !root || !target || target === root || !root.contains(target)) return;
+      if (target.closest("button, a, input, textarea, select, label, [role=combobox], [role=option], [data-no-drag]")) return;
+      e.preventDefault(); // no text selection while dragging
+      const start = { x: e.screenX, y: e.screenY };
+      let dragging = false;
+      const onMove = (m: PointerEvent) => {
+        if (dragging || Math.hypot(m.screenX - start.x, m.screenY - start.y) < 3) return;
+        dragging = true;
+        window.t3annotate.send("pill:dragStart");
+      };
+      const onUp = () => {
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+        document.removeEventListener("pointercancel", onUp);
+        if (dragging) window.t3annotate.send("pill:dragEnd");
+      };
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      document.addEventListener("pointercancel", onUp);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [state.phase]);
+
   if (state.phase === "hidden") return null;
+  const review = state.phase === "review";
 
   return (
-    <div className="fixed bottom-0 left-1/2 -translate-x-1/2">
+    <div className={cn("fixed left-1/2 -translate-x-1/2", review && roomBelow ? "top-0" : "bottom-0")}>
       <div
         ref={rootRef}
-        // The thread picker opens upwards; while it is open the window grows to make room for it.
-        style={{ padding: SHADOW_PAD, paddingTop: state.phase === "review" ? PICKER_ROOM : SHADOW_PAD }}
+        // Room for the thread picker's popup is part of the window, so opening it never resizes it.
+        style={{
+          padding: SHADOW_PAD,
+          ...(review ? (roomBelow ? { paddingBottom: PICKER_ROOM } : { paddingTop: PICKER_ROOM }) : {}),
+        }}
         className="w-max"
       >
         {state.phase === "review" ? (
-          <ReviewCard key={state.session.id} session={state.session} />
+          <ReviewCard key={state.session.id} session={state.session} pickerSide={roomBelow ? "bottom" : "top"} />
         ) : (
           <PillSurface state={state} levels={mic.levels} device={mic.device} />
         )}

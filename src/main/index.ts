@@ -1,6 +1,6 @@
 // T3 Annotate main process: tray, global hotkey, overlay + pill windows, and the walkthrough
 // state machine (record → transcribe → review → send).
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, type WriteStream } from "node:fs";
 import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { basename, join, normalize } from "node:path";
@@ -47,15 +47,18 @@ import { audioToPcm, brief, extractFrames, muxAudio, pcmStats, removeQuietly, tr
 import { ScreenRecorder } from "./recorder";
 import { getSettings, saveSettings, type Settings } from "./settings";
 import { Speech } from "./speech";
-import { createPairingCode, type PairingCode } from "./t3";
 import {
   allowedIconPaths,
   checkT3ServerUrl,
+  createPairingCode,
   localMcpUrl,
   localT3Present,
+  MAX_FILE_BYTES,
   sendViaCli,
   T3,
   UnauthorizedError,
+  type PairingCode,
+  type Upload,
 } from "./t3";
 
 const TEST = process.env.T3ANNOTATE_TEST === "1";
@@ -205,7 +208,8 @@ function createPill(): BrowserWindow {
     webPreferences: webPreferences(),
   });
   win.setAlwaysOnTop(true, "screen-saver", 1);
-  // Superwhisper-style: the pill is on screen for you, but kept out of the recording.
+  // Superwhisper-style: the pill is on screen for you, but kept out of the recording (setPill
+  // lifts this outside recording so screenshot tools can capture the review card).
   if (!PILL_VISIBLE_TO_CAPTURE) win.setContentProtection(true);
   load(win, "pill");
   win.on("close", (e) => {
@@ -214,19 +218,87 @@ function createPill(): BrowserWindow {
   return win;
 }
 
+/** Transparent room kept beside the review card for the thread picker (see Pill.tsx). */
+const PICKER_ROOM = 340;
+const SHADOW_PAD = 14;
+/** True when that room is below the card (the card is near the top of the screen). */
+let pickerRoomBelow = false;
+
 function placePill(): void {
-  if (!pill || pill.isDestroyed()) return;
+  if (!pill || pill.isDestroyed() || pillDrag) return;
   const display = pillDisplay ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const area = display.workArea;
   const width = Math.min(pillSize.width, area.width - 16);
   const height = Math.min(pillSize.height, area.height - 16);
-  pill.setBounds({
-    x: Math.round(area.x + (area.width - width) / 2),
-    // Top placement mirrors the bottom one; the card still grows from its anchored edge.
-    y: Math.round(getSettings().pillPosition === "top" ? area.y + 12 : area.y + area.height - height - 12),
-    width,
-    height,
+  const anchor = getSettings().pillAnchor;
+  const review = pillState.phase === "review";
+  let x = area.x + (area.width - width) / 2;
+  let y: number;
+  let roomBelow: boolean;
+  if (anchor) {
+    // Dragged: the card keeps its bottom centre where it was left. The picker's room goes
+    // above the card, or below it when above would be off the top of the screen.
+    const bottom = area.y + anchor.y * area.height;
+    roomBelow = review && bottom - height < area.y;
+    const shift = roomBelow ? PICKER_ROOM - SHADOW_PAD : 0;
+    const room = review ? PICKER_ROOM - SHADOW_PAD : 0;
+    x = clamp(area.x + anchor.x * area.width - width / 2, area.x, area.x + area.width - width);
+    y = roomBelow
+      ? clamp(bottom - height + shift, area.y, area.y + area.height - height + room)
+      : clamp(bottom - height, area.y - room, area.y + area.height - height);
+  } else {
+    // Top placement mirrors the bottom one: the card sits at the edge, the picker room inside.
+    const top = getSettings().pillPosition === "top";
+    roomBelow = review && top;
+    y = top ? area.y + 12 : area.y + area.height - height - 12;
+  }
+  if (roomBelow !== pickerRoomBelow) {
+    pickerRoomBelow = roomBelow;
+    pill.webContents.send("pill:layout", { roomBelow });
+  }
+  pill.setBounds({ x: Math.round(x), y: Math.round(y), width, height });
+}
+
+const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min), Math.max(min, max));
+
+/** Tests drag with a stand-in cursor instead of moving the real one. */
+let testCursor: Electron.Point | null = null;
+const cursorPoint = (): Electron.Point => testCursor ?? screen.getCursorScreenPoint();
+
+/** A drag of the pill or review card in progress: where the cursor and window started. */
+let pillDrag: { cursor: Electron.Point; bounds: Electron.Rectangle; timer: NodeJS.Timeout } | null = null;
+
+function startPillDrag(): void {
+  if (!pill || pill.isDestroyed() || pillDrag) return;
+  const cursor = cursorPoint();
+  const bounds = pill.getBounds();
+  // Follow the cursor from here (its DIP position), not from renderer events, which stop at the edge.
+  const timer = setInterval(() => {
+    if (!pill || pill.isDestroyed()) return endPillDrag();
+    const now = cursorPoint();
+    pill.setBounds({ ...bounds, x: bounds.x + now.x - cursor.x, y: bounds.y + now.y - cursor.y });
+  }, 8);
+  pillDrag = { cursor, bounds, timer };
+}
+
+function endPillDrag(): void {
+  if (!pillDrag) return;
+  clearInterval(pillDrag.timer);
+  pillDrag = null;
+  if (!pill || pill.isDestroyed()) return;
+  const b = pill.getBounds();
+  // The card's bottom centre, measured as if the picker room were above it.
+  const bottomCentre = { x: b.x + b.width / 2, y: b.y + b.height - (pickerRoomBelow ? PICKER_ROOM - SHADOW_PAD : 0) };
+  const display = screen.getDisplayNearestPoint({ x: Math.round(bottomCentre.x), y: Math.round(b.y + b.height - 20) });
+  const area = display.workArea;
+  pillDisplay = display;
+  saveSettings({
+    pillAnchor: {
+      x: clamp((bottomCentre.x - area.x) / area.width, 0, 1),
+      y: clamp((bottomCentre.y - area.y) / area.height, 0, 1),
+    },
   });
+  placePill(); // pull it back on screen if it was dropped half off
 }
 
 function setPill(state: PillState): void {
@@ -240,6 +312,10 @@ function setPill(state: PillState): void {
   }
   const interactive = state.phase === "review" || state.phase === "error";
   pill.setFocusable(interactive);
+  // Kept out of screen capture only while recording (so it is not in the video); otherwise
+  // screenshot tools such as ShareX can see it.
+  const capturing = state.phase === "recording" || state.phase === "transcribing";
+  pill.setContentProtection(capturing && !PILL_VISIBLE_TO_CAPTURE);
   // Review turns this on and off as the mouse crosses the card (see pill:mouse).
   if (state.phase !== "review") pill.setIgnoreMouseEvents(false);
   placePill();
@@ -629,7 +705,10 @@ async function listThreads(): Promise<ThreadListResult> {
   }
   const results = await Promise.allSettled(servers.map((server) => server.listThreads()));
   const threads = results.flatMap((r, i) =>
-    r.status === "fulfilled" ? r.value.map((t) => ({ ...t, serverLabel: serverLabel(servers[i]!) })) : [],
+    r.status === "fulfilled" ? r.value.threads.map((t) => ({ ...t, serverLabel: serverLabel(servers[i]!) })) : [],
+  );
+  const projects = results.flatMap((r, i) =>
+    r.status === "fulfilled" ? r.value.projects.map((p) => ({ ...p, serverLabel: serverLabel(servers[i]!) })) : [],
   );
   const failed = results.flatMap((r, i) =>
     r.status === "rejected" ? [`${serverLabel(servers[i]!)}: ${errorText(r.reason)}`] : [],
@@ -639,7 +718,14 @@ async function listThreads(): Promise<ThreadListResult> {
     return { threads: settings.threadCache, via: "cli", signedIn: anySignedIn(), lastThreadId: settings.lastThreadId, error: failed.join("; ") };
   }
   saveSettings({ threadCache: threads });
-  return { threads, via: "mcp", signedIn: true, lastThreadId: settings.lastThreadId, error: failed.length ? failed.join("; ") : undefined };
+  return {
+    threads,
+    projects,
+    via: "mcp",
+    signedIn: true,
+    lastThreadId: settings.lastThreadId,
+    error: failed.length ? failed.join("; ") : undefined,
+  };
 }
 
 interface Deliverable {
@@ -651,43 +737,88 @@ interface Deliverable {
   title: string | null;
 }
 
-/** Sends a walkthrough's notes (frames as images when signed in) to a T3 thread. */
-async function deliver(
-  session: Deliverable,
-  target: { threadId: string; threadTitle: string; serverUrl?: string },
-  notes: Annotation[],
-): Promise<SendResult> {
+/** Where an annotation goes: a thread, or a new thread made in a project when it is sent. */
+interface Target {
+  threadId: string;
+  threadTitle: string;
+  serverUrl?: string;
+  newThreadProjectId?: string;
+}
+
+/**
+ * Sends a walkthrough's notes (frames as images when signed in) to a T3 thread. A thread on
+ * another device also gets the video and transcript, which only exist on this PC.
+ */
+async function deliver(session: Deliverable, target: Target, notes: Annotation[]): Promise<SendResult> {
   const server = serverOf(target.serverUrl);
   const settings = getSettings();
   const framesDir = join(session.dir, "frames");
-  const withFrames = notes.filter((n) => n.frame && existsSync(join(framesDir, n.frame)));
-  const attached = withFrames.slice(0, Math.min(8, settings.maxFrames));
+  const transcriptPath = join(session.dir, "transcript.md");
   const base = {
     title: session.title,
     durationMs: session.durationMs,
     app: session.app,
     notes,
     videoPath: session.videoPath,
-    transcriptPath: join(session.dir, "transcript.md"),
+    transcriptPath,
     framesDir,
   };
-  saveSettings({ lastThreadId: target.threadId });
 
   if (server.signedIn) {
-    const message = brief({ ...base, attached, inlinePaths: false, recordedOn: server.isLocal ? undefined : hostname() });
+    const files: Upload[] = [];
+    const attachedFiles: { video?: string; transcript?: string } = {};
+    if (!server.isLocal || (TEST && process.env.T3ANNOTATE_TEST_ATTACH_FILES === "1")) {
+      if (existsSync(transcriptPath)) {
+        attachedFiles.transcript = `annotation-${session.id}-transcript.md`;
+        files.push({ path: transcriptPath, name: attachedFiles.transcript, type: "file", mimeType: "text/markdown" });
+      }
+      if (existsSync(session.videoPath) && statSync(session.videoPath).size <= MAX_FILE_BYTES) {
+        attachedFiles.video = `annotation-${session.id}.mp4`;
+        files.push({ path: session.videoPath, name: attachedFiles.video, type: "file", mimeType: "video/mp4" });
+      }
+    }
+    // T3 takes 8 attachments per message; the files take their share first.
+    const withFrames = notes.filter((n) => n.frame && existsSync(join(framesDir, n.frame)));
+    const attached = withFrames.slice(0, Math.max(0, Math.min(8, settings.maxFrames) - files.length));
+    const images: Upload[] = attached.map((n, i) => ({
+      path: join(framesDir, n.frame!),
+      name: `annotation-${session.id}-${i + 1}.jpg`,
+      type: "image",
+      mimeType: "image/jpeg",
+    }));
+    const message = brief({
+      ...base,
+      attached,
+      inlinePaths: false,
+      recordedOn: server.isLocal ? undefined : hostname(),
+      attachedFiles,
+    });
     try {
-      await server.sendWithImages(
-        target.threadId,
-        message,
-        attached.map((n, i) => ({ path: join(framesDir, n.frame!), name: `annotation-${session.id}-${i + 1}.jpg` })),
-      );
+      let sentTo = target;
+      if (target.newThreadProjectId) {
+        const threadId = await server.newThread(
+          target.newThreadProjectId,
+          session.title,
+          message,
+          [...images, ...files],
+          `t3annotate-${session.id}-${target.newThreadProjectId}`,
+        );
+        sentTo = { ...target, threadId, newThreadProjectId: undefined };
+      } else {
+        await server.sendWithFiles(target.threadId, message, [...images, ...files]);
+      }
+      saveSettings({ lastThreadId: sentTo.threadId });
       writeFileSync(join(session.dir, "brief.md"), message);
-      markSent(session.dir, target, notes, "mcp", session.title);
-      return { ok: true, via: "mcp", images: attached.length };
+      markSent(session.dir, sentTo, notes, "mcp", session.title);
+      if (target.newThreadProjectId) void listThreads().then(notifyHome, () => {}); // learn its title
+      return { ok: true, via: "mcp", images: attached.length, threadId: sentTo.threadId };
     } catch (error) {
       if (!(error instanceof UnauthorizedError)) return { ok: false, error: errorText(error) };
       // Expired sign-in: fall through to the text-only CLI.
     }
+  }
+  if (target.newThreadProjectId) {
+    return { ok: false, error: `Sign in to ${serverLabel(server)} (T3 Code page) to make a new thread.` };
   }
   // Without a sign-in, the t3 command line can only reach this PC's server.
   if (!server.isLocal) {
@@ -696,9 +827,10 @@ async function deliver(
   const message = brief({ ...base, attached: [], inlinePaths: true });
   try {
     await sendViaCli(target.threadId, message);
+    saveSettings({ lastThreadId: target.threadId });
     writeFileSync(join(session.dir, "brief.md"), message);
     markSent(session.dir, target, notes, "cli", session.title);
-    return { ok: true, via: "cli", images: 0 };
+    return { ok: true, via: "cli", images: 0, threadId: target.threadId };
   } catch (error) {
     return { ok: false, error: errorText(error) };
   }
@@ -712,7 +844,7 @@ async function send(request: SendRequest): Promise<SendResult> {
 }
 
 /** Sends an earlier walkthrough again, from History, with the notes as they were last sent. */
-async function resend(dir: string, target: { threadId: string; threadTitle: string; serverUrl?: string }): Promise<SendResult> {
+async function resend(dir: string, target: Target): Promise<SendResult> {
   if (!normalize(dir).startsWith(normalize(sessionsDir()))) return { ok: false, error: "Not a T3 Annotate recording." };
   let meta: {
     id?: string;
@@ -799,6 +931,7 @@ function homeSettings(s: Settings): HomeSettings {
     laserWidth: s.laserWidth,
     includeUnpointed: s.includeUnpointed,
     pillPosition: s.pillPosition,
+    pillAnchor: s.pillAnchor,
     soundCues: s.soundCues,
     keepDays: s.keepDays,
     framerate: s.framerate,
@@ -946,6 +1079,9 @@ function wireIpc(): void {
     placePill();
   });
   ipcMain.handle("pill:getState", () => pillState);
+  ipcMain.handle("pill:getLayout", () => ({ roomBelow: pickerRoomBelow }));
+  ipcMain.on("pill:dragStart", () => startPillDrag());
+  ipcMain.on("pill:dragEnd", () => endPillDrag());
   ipcMain.on("pill:mouse", (_e, overCard: boolean) => {
     if (!pill || pill.isDestroyed()) return;
     if (overCard) pill.setIgnoreMouseEvents(false);
@@ -1019,6 +1155,8 @@ function wireIpc(): void {
         }
       }
     }
+    // Picking top or bottom again puts a dragged pill back in its standard place.
+    if (patch.pillPosition) patch = { ...patch, pillAnchor: null };
     if (patch.hotkey) applyHotkey(patch.hotkey, "start");
     if (patch.cancelHotkey !== undefined) applyHotkey(patch.cancelHotkey, "cancel");
     saveSettings(patch);
@@ -1067,8 +1205,10 @@ function wireIpc(): void {
   ipcMain.on("home:openPath", (_e, path: string) => {
     if (insideData(path)) void shell.openPath(path);
   });
-  ipcMain.handle("home:resend", (_e, dir: string, threadId: string, threadTitle: string, serverUrl?: string) =>
-    resend(dir, { threadId, threadTitle, serverUrl }),
+  ipcMain.handle(
+    "home:resend",
+    (_e, dir: string, threadId: string, threadTitle: string, serverUrl?: string, newThreadProjectId?: string) =>
+      resend(dir, { threadId, threadTitle, serverUrl, newThreadProjectId }),
   );
   ipcMain.handle("home:deleteSession", (_e, dir: string) => {
     if (normalize(dir).startsWith(normalize(sessionsDir())) && normalize(dir) !== normalize(sessionsDir())) {
@@ -1168,6 +1308,24 @@ function startTestControl(): void {
         const win =
           json.view === "overlay" ? overlays.get(screen.getPrimaryDisplay().id) : json.view === "home" ? home : pill;
         return reply(await win!.webContents.executeJavaScript(json.js));
+      }
+      if (url.pathname === "/drag") {
+        // Drags the pill with a stand-in cursor (global DIPs).
+        testCursor = { x: Number(json.x), y: Number(json.y) };
+        if (json.type === "start") startPillDrag();
+        if (json.type === "end") {
+          await new Promise((r) => setTimeout(r, 30));
+          endPillDrag();
+          testCursor = null;
+        }
+        return reply({ bounds: pill?.getBounds() });
+      }
+      if (url.pathname === "/pill") {
+        return reply({
+          bounds: pill?.getBounds(),
+          contentProtected: pill?.isContentProtected?.() ?? null,
+          anchor: getSettings().pillAnchor,
+        });
       }
       if (url.pathname === "/laser") {
         // Synthetic laser input in global DIPs, without touching the real cursor.

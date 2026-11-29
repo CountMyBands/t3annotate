@@ -15,7 +15,17 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { shell } from "electron";
-import type { ProjectIconSpec, ThreadOption } from "../shared/types";
+import type { ProjectIconSpec, ProjectOption, ThreadOption } from "../shared/types";
+
+/** A file to attach to a T3 message. T3 takes images up to 10 MB and other files up to 50 MB. */
+export interface Upload {
+  path: string;
+  name: string;
+  type: "image" | "file";
+  mimeType: string;
+}
+
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 import { authPath, t3Home } from "./paths";
 
 interface StoredAuth {
@@ -380,7 +390,7 @@ export class T3 {
     }
   }
 
-  async listThreads(): Promise<ThreadOption[]> {
+  async listThreads(): Promise<{ threads: ThreadOption[]; projects: ProjectOption[] }> {
     // The environment's own name ("Settings > name" in T3), to tell devices apart in the picker.
     try {
       const env: { label?: string } = await this.call("t3_environment_read", {});
@@ -409,7 +419,9 @@ export class T3 {
         {
           title: p.title,
           icon: p.projectIcon ?? null,
-          favicon: p.projectIcon ? null : resolveProjectFavicon(p.workspaceRoot, p.faviconPath),
+          // T3 only serves favicon files to its own app, so another device's are out of reach; the same
+          // path on this PC would be some other folder (or nothing), so those show T3's monogram.
+          favicon: p.projectIcon || !this.isLocal ? null : resolveProjectFavicon(p.workspaceRoot, p.faviconPath),
         },
       ]),
     );
@@ -445,25 +457,63 @@ export class T3 {
       cursor = page.nextCursor ?? undefined;
     }
     threads.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
-    return threads;
+    const projectOptions: ProjectOption[] = projects.map((p) => ({
+      id: p.id,
+      title: p.title,
+      icon: byId.get(p.id)?.icon ?? null,
+      favicon: byId.get(p.id)?.favicon ?? null,
+      serverUrl: this.mcpUrl,
+    }));
+    return { threads, projects: projectOptions };
   }
 
-  /** Uploads images and sends one message with them attached. */
-  async sendWithImages(threadId: string, message: string, images: Array<{ path: string; name: string }>): Promise<void> {
+  /** Uploads files to this server, ready to attach to one message. */
+  async upload(files: Upload[]): Promise<Array<Omit<Upload, "path"> & { id: string; sizeBytes: number }>> {
     const attachments = [];
-    for (const image of images) {
-      const bytes = readFileSync(image.path);
-      const upload = { type: "image", name: image.name, mimeType: "image/jpeg", sizeBytes: statSync(image.path).size };
+    for (const file of files) {
+      const bytes = readFileSync(file.path);
+      const upload = { type: file.type, name: file.name, mimeType: file.mimeType, sizeBytes: bytes.length };
       const prepared: { attachmentId: string; uploadUrl?: string; relativeUrl?: string } = await this.call(
         "t3_attachment_prepare_upload",
         { upload },
       );
       const url = prepared.uploadUrl ?? new URL(prepared.relativeUrl ?? "", this.origin).toString();
-      const res = await fetch(url, { method: "POST", body: bytes, headers: { "content-type": "image/jpeg" } });
-      if (!res.ok) throw new Error(`Uploading ${image.name} failed: ${res.status} ${await res.text()}`);
+      const res = await fetch(url, { method: "POST", body: bytes, headers: { "content-type": file.mimeType } });
+      if (!res.ok) throw new Error(`Uploading ${file.name} failed: ${res.status} ${await res.text()}`);
       attachments.push({ ...upload, id: prepared.attachmentId });
     }
-    await this.call("t3_thread_send_attachments", { threadId, message, attachments });
+    return attachments;
+  }
+
+  /** Sends one message with the files attached. */
+  async sendWithFiles(threadId: string, message: string, files: Upload[]): Promise<void> {
+    const attachments = await this.upload(files);
+    if (attachments.length) await this.call("t3_thread_send_attachments", { threadId, message, attachments });
+    else await this.call("t3_thread_send", { threadId, message });
+  }
+
+  /**
+   * Makes a new thread in a project with the message (and files) as its first prompt, and returns
+   * its id. `requestKey` makes a retry reuse the thread instead of making a second one.
+   */
+  async newThread(
+    projectId: string,
+    title: string | null,
+    message: string,
+    files: Upload[],
+    requestKey: string,
+  ): Promise<string> {
+    const attachments = await this.upload(files);
+    const launched: { threadId: string } = await this.call("t3_thread_launch", {
+      projectId,
+      title: title ?? "Screen annotation",
+      // No name typed: T3 names the thread from the message, as it does for a new chat.
+      ...(title ? {} : { generateTitle: true }),
+      message,
+      ...(attachments.length ? { attachments } : {}),
+      clientRequestId: requestKey,
+    });
+    return launched.threadId;
   }
 }
 
