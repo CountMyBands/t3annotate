@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { ThreadOption } from "../shared/types";
 import { settingsPath } from "./paths";
 
-/** Laser trigger: a mouse button (x1 = back side button) or a keyboard key. */
+/** Laser trigger: a mouse button (x1 = Mouse 4, back; x2 = Mouse 5, forward) or a keyboard key. */
 export type LaserButton = "x1" | "x2" | "middle" | "right" | "key";
 
 export interface Settings {
@@ -44,7 +44,7 @@ export interface Settings {
 const DEFAULTS: Settings = {
   hotkey: "Control+Alt+A",
   cancelHotkey: "",
-  laserButton: "x1",
+  laserButton: "x2",
   laserKey: null,
   laserMode: "hold",
   laserFadeMs: 1400,

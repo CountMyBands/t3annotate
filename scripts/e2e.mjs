@@ -51,14 +51,14 @@ async function circle(start, end, cx, cy, r) {
   if (!REAL) return syntheticCircle(start, end, cx, cy, r);
   await until(start);
   mouse(MOVE_ABS, cx + r, cy);
-  mouse(XDOWN, 0, 0, 1);
+  mouse(XDOWN, 0, 0, 2); // XBUTTON2: Mouse 5, the default trigger
   const dur = end - start;
   while (Date.now() < end) {
     const a = ((Date.now() - start) / dur) * Math.PI * 2.2;
     mouse(MOVE_ABS, cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.7);
     await sleep(12);
   }
-  mouse(XUP, 0, 0, 1);
+  mouse(XUP, 0, 0, 2);
 }
 
 async function syntheticCircle(start, end, cx, cy, r) {

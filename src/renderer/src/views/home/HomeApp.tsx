@@ -118,10 +118,13 @@ export function HomeApp() {
             ))}
           </nav>
           <div className="p-2">
-            <div className="flex h-10 items-center gap-2 ps-[var(--sidebar-row-content-inset)]">
-              <img src={logoUrl} alt="" className="size-5 shrink-0" draggable={false} />
-              <span className="whitespace-nowrap font-medium text-sm">T3 Annotate</span>
-              <span className="flex-1 font-mono text-xs text-muted-foreground">{overview.version}</span>
+            {/* Same icon column, gap and label line as the nav rows above. */}
+            <div className="flex h-10 items-center gap-[var(--sidebar-control-gap)] ps-[var(--sidebar-row-content-inset)]">
+              <img src={logoUrl} alt="" className="size-4 shrink-0" draggable={false} />
+              <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                <span className="whitespace-nowrap font-medium text-sm">T3 Annotate</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{overview.version}</span>
+              </span>
               <UpdateButton />
             </div>
           </div>

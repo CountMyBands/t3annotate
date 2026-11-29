@@ -105,6 +105,7 @@ export function HomePage({ api }: { api: HomeApi }) {
 
   return (
     <div className="flex flex-col gap-6">
+      <PageHeader title="T3 Annotate" />
       <SetupBanner />
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between px-2">
@@ -378,7 +379,7 @@ function SessionRow({
           </div>
           <div className="line-clamp-2 text-xs text-foreground/80">{s.preview || "Nothing was said."}</div>
         </div>
-        <div className="flex shrink-0 items-start gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
+        <div className="-me-1 flex shrink-0 items-start gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
           {s.video ? (
             <Button size="icon-xs" variant="ghost-muted" title="Play the video" aria-label="Play the video" onClick={() => window.t3annotate.send("home:openPath", s.video)}>
               <PlayIcon />

@@ -54,7 +54,7 @@ T3 Annotate updates itself: when a new version is out, the button in the bottom-
 | Step | Default |
 | ---- | ------- |
 | Start an annotation | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> |
-| Point | Hold the back side button (Mouse 4) and circle things while you talk |
+| Point | Hold the forward side button (Mouse 5) and circle things while you talk |
 | Finish | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> again |
 | Send | Pick a thread, fix any words, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
 
