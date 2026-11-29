@@ -30,7 +30,7 @@ export function PairingCode({ pairing, className }: { pairing: Pairing; classNam
         type="button"
         title="Copy the code"
         onClick={() => {
-          void navigator.clipboard.writeText(pairing.code);
+          void window.t3annotate.invoke("clipboard:write", pairing.code);
           setCopied(true);
         }}
         className="flex shrink-0 items-center gap-2 rounded-md border border-input bg-background px-2.5 py-1 font-mono text-sm tracking-wider tabular-nums transition-colors hover:bg-accent"

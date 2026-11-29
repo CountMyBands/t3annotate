@@ -196,5 +196,8 @@ export interface SetupState {
   /** 0..1 while the speech models download. */
   modelProgress?: number;
   modelError?: string;
-  ffmpeg: "checking" | "missing" | "ready";
+  ffmpeg: "checking" | "missing" | "downloading" | "ready";
+  /** 0..1 while ffmpeg downloads. */
+  ffmpegProgress?: number;
+  ffmpegError?: string;
 }

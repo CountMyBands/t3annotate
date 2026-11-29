@@ -12,8 +12,16 @@ export interface RecordingResult {
   log: string;
 }
 
-export const FFMPEG = process.env.T3ANNOTATE_FFMPEG ?? "ffmpeg";
-export const FFPROBE = process.env.T3ANNOTATE_FFPROBE ?? "ffprobe";
+let ffmpegExe = process.env.T3ANNOTATE_FFMPEG ?? "ffmpeg";
+let ffprobeExe = process.env.T3ANNOTATE_FFPROBE ?? "ffprobe";
+
+/** Set by setup.ts to the ffmpeg it found or downloaded. */
+export function setFfmpegPaths(ffmpeg: string, ffprobe: string): void {
+  ffmpegExe = ffmpeg;
+  ffprobeExe = ffprobe;
+}
+export const ffmpegPath = () => ffmpegExe;
+export const ffprobePath = () => ffprobeExe;
 
 export class ScreenRecorder {
   private child: ChildProcess | null = null;
@@ -43,7 +51,7 @@ export class ScreenRecorder {
       outPath,
     ];
     this.spawnedAt = Date.now();
-    const child = spawn(FFMPEG, args, { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+    const child = spawn(ffmpegPath(), args, { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
     this.child = child;
     child.stderr?.on("data", (d) => {
       this.log = (this.log + String(d)).slice(-20_000);
@@ -91,7 +99,7 @@ export class ScreenRecorder {
 }
 
 export async function probe(path: string): Promise<{ durationMs: number; width: number; height: number }> {
-  const out = await run(FFPROBE, [
+  const out = await run(ffprobePath(), [
     "-v",
     "error",
     "-select_streams",

@@ -20,6 +20,7 @@ Recordings stay until you delete them (History, or Configuration > Keep recordin
 
 - **To your T3 Code server** (normally on the same PC): the message text and the frame images of annotations you send, and requests to list your projects and threads.
 - **To Hugging Face**, once: the speech model download.
+- **To GitHub**, once and only if ffmpeg isn't installed: ffmpeg from [Gyan's builds](https://github.com/GyanD/codexffmpeg), checked against its published sha256 and stored in `%APPDATA%	3annotatein`.
 - **To GitHub**: update checks and update downloads.
 
 Transcription runs on your PC. Nothing you say is sent to a speech service, and T3 Annotate has no analytics or telemetry.

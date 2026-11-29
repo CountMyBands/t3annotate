@@ -1,6 +1,6 @@
 # Building from source
 
-You need Windows 10 or 11 (x64), Node.js 22 or newer, ffmpeg on `PATH`, and T3 Code for sending.
+You need Windows 10 or 11 (x64), Node.js 22 or newer, and T3 Code for sending. ffmpeg is found on the PC or downloaded on first run.
 
 ```powershell
 npm install

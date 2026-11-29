@@ -38,7 +38,7 @@ import { createHomeWindow, listSessions, showHome } from "./home";
 import { appIcon, trayIcon } from "./icon";
 import { checkForUpdates, downloadUpdate, getUpdateState, installUpdate, startUpdater } from "./updater";
 import { installFileLog } from "./log";
-import { checkSetup, downloadModels, getSetupState, modelsPresent, watchSetup } from "./setup";
+import { downloadModels, ensureSetup, getSetupState, modelsPresent, watchSetup } from "./setup";
 import { LaserHook, type LaserHandlers } from "./laser";
 import { mouseShortcutButton, shortcutLabel, triggerLabel } from "../shared/labels";
 import { dataDir, sessionsDir } from "./paths";
@@ -951,7 +951,9 @@ function wireIpc(): void {
   ipcMain.handle("home:overview", () => overview());
   ipcMain.handle("update:get", () => getUpdateState());
   ipcMain.handle("setup:get", () => getSetupState());
-  ipcMain.handle("setup:recheck", () => checkSetup());
+  ipcMain.handle("setup:recheck", () => ensureSetup(loadSpeech));
+  // The renderer's clipboard API needs a permission T3 Annotate doesn't grant; write it from here.
+  ipcMain.handle("clipboard:write", (_e, text: string) => clipboard.writeText(String(text)));
   ipcMain.handle("setup:downloadModels", async () => {
     await downloadModels();
     loadSpeech();
@@ -1219,7 +1221,8 @@ void app.whenReady().then(() => {
   watchSetup((setup) => {
     if (home && !home.isDestroyed()) home.webContents.send("setup:state", setup);
   });
-  void checkSetup();
+  // First run sets itself up: finds or downloads the speech models and ffmpeg, no clicks.
+  void ensureSetup(loadSpeech);
 
   startUpdater((state) => {
     if (home && !home.isDestroyed()) home.webContents.send("update:state", state);

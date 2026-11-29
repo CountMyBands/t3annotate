@@ -36,14 +36,8 @@ It was built for playtesting games: walk through your game, circle the health ba
 **Requirements:** Windows 10 or 11 (x64) and [T3 Code](https://t3.codes) running on the same PC.
 
 1. Download `T3-Annotate-<version>-x64.exe` from the [latest release](https://github.com/CountMyBands/t3annotate/releases/latest) and run it.
-2. On first launch, **Download** the speech model (about 740 MB) from the Home page.
-3. Install ffmpeg, which records the screen, if you don't have it:
-
-   ```powershell
-   winget install --id Gyan.FFmpeg -e
-   ```
-
-4. Open **T3 Code** in the sidebar and **Sign in**. In the browser page, choose **Full access** and approve.
+2. On first launch T3 Annotate sets itself up: it downloads the speech model (about 740 MB) and, if you don't already have ffmpeg, a copy of ffmpeg for screen recording. Home shows the progress; there's nothing to click.
+3. Open **T3 Code** in the sidebar and **Sign in**. T3 Annotate copies a one-time sign-in code to your clipboard in case the page asks for it. Choose **Full access** and approve.
 
 T3 Annotate updates itself: when a new version is out, the button in the bottom-left corner downloads it, then restarts to install.
 

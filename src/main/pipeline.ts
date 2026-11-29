@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:f
 import { join } from "node:path";
 import type { Annotation, TimedWord } from "../shared/types";
 import { formatTime, joinWords, applyReplacements, sentences } from "./annotate";
-import { FFMPEG, run } from "./recorder";
+import { ffmpegPath, run } from "./recorder";
 
 export async function audioToPcm(webm: string, pcm: string): Promise<void> {
-  await run(FFMPEG, ["-hide_banner", "-y", "-i", webm, "-ac", "1", "-ar", "16000", "-f", "f32le", pcm]);
+  await run(ffmpegPath(), ["-hide_banner", "-y", "-i", webm, "-ac", "1", "-ar", "16000", "-f", "f32le", pcm]);
 }
 
 /** Seconds of audio in a 16 kHz mono f32 PCM file, and its peak level. */
@@ -25,7 +25,7 @@ export async function extractFrames(video: string, dir: string, notes: Annotatio
     notes.map(async (note) => {
       if (note.frameMs < 0) return;
       const name = `${String(++n).padStart(2, "0")}.jpg`;
-      await run(FFMPEG, [
+      await run(ffmpegPath(), [
         "-hide_banner",
         "-y",
         "-ss",
@@ -50,7 +50,7 @@ export async function muxAudio(video: string, audio: string, out: string, offset
       ? ["-itsoffset", (offsetMs / 1000).toFixed(3), "-i", audio]
       : ["-ss", (-offsetMs / 1000).toFixed(3), "-i", audio];
   const tmp = `${out}.tmp.mp4`;
-  await run(FFMPEG, [
+  await run(ffmpegPath(), [
     "-hide_banner",
     "-y",
     "-i",
