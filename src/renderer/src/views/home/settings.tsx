@@ -43,7 +43,7 @@ function useSettingUpdate(api: HomeApi) {
   return [error, set] as const;
 }
 
-function Page({ title, description, error, children }: { title: string; description: string; error?: string | null; children: ReactNode }) {
+function Page({ title, description, error, children }: { title: string; description?: string; error?: string | null; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-col gap-4">
@@ -137,7 +137,7 @@ export function GeneralSettings({ api }: { api: HomeApi }) {
   const s = overview.settings;
   const [error, set] = useSettingUpdate(api);
   return (
-    <Page title="General" description="Shortcuts, where the overlay sits, and how the app starts." error={error}>
+    <Page title="General" error={error}>
       <SettingsSection title="Shortcuts" description="They work everywhere, even while another app has focus.">
         <SettingsRow
           title="Start and finish an annotation"
@@ -231,11 +231,11 @@ export function CaptureSettings({ api }: { api: HomeApi }) {
   const s = overview.settings;
   const [error, set] = useSettingUpdate(api);
   return (
-    <Page title="Capture & laser" description="How you point, what gets recorded, and how long it's kept." error={error}>
-      <SettingsSection title="Laser" description="What you press to point while recording. It's only taken over while you record.">
+    <Page title="Capture & laser" error={error}>
+      <SettingsSection title="Laser">
         <SettingsRow
           title="Laser trigger"
-          description="Any key, or the middle, right, back or forward mouse button."
+          description="Any key, or the middle, right, back or forward mouse button. Only taken over while you record."
           control={
             <BindingField
               kind="trigger"
@@ -265,7 +265,6 @@ export function CaptureSettings({ api }: { api: HomeApi }) {
         />
         <SettingsRow
           title="Color"
-          description="Pick one that stands out on your screen."
           control={
             <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Laser color">
               {LASER_COLORS.map((c) => (
@@ -349,7 +348,7 @@ export function CaptureSettings({ api }: { api: HomeApi }) {
           description={
             s.keepDays > 0
               ? "Recordings older than this are deleted when T3 Annotate starts."
-              : "Off: recordings are kept forever."
+              : "Recordings are kept forever."
           }
           control={
             <>
@@ -397,7 +396,7 @@ export function AudioSettings({ api, devices }: { api: HomeApi; devices: MicDevi
     }
   };
   return (
-    <Page title="Audio & speech" description="Your microphone, sound cues and the speech model that writes your notes." error={error}>
+    <Page title="Audio & speech" error={error}>
       <SettingsSection title="Microphone">
         <SettingsRow
           title="Input device"
@@ -418,7 +417,7 @@ export function AudioSettings({ api, devices }: { api: HomeApi; devices: MicDevi
             </Notice>
           ) : null}
         </SettingsRow>
-        <SettingsRow title="Input level" description="Speak to check the meter moves." control={<LevelMeter level={level} />} />
+        <SettingsRow title="Input level" control={<LevelMeter level={level} />} />
         <SettingsRow
           title="Sound cues"
           description="A short tone when recording starts and stops."
@@ -540,7 +539,7 @@ export function T3Settings({ api }: { api: HomeApi }) {
                 // The Full access choice is made in this browser step, so say it here.
                 <div className="flex flex-col gap-2">
                   <Notice tone="info">
-                    Your browser opens T3 Code to approve T3 Annotate. Choose <span className="font-medium">Full access</span>:
+                    Your browser opens T3 Code to approve T3 Annotate. Choose <span className="font-medium">Full access</span>.
                     T3 won't take sends into full-access threads from a lower level.
                   </Notice>
                   {pairing ? <PairingCode pairing={pairing} /> : null}
@@ -586,7 +585,7 @@ export function T3Settings({ api }: { api: HomeApi }) {
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Sending" description="What goes into each message an annotation sends.">
+      <SettingsSection title="Sending">
         <SettingsRow
           title="Images per message"
           description="Frames attached to one T3 message. T3 accepts up to 8."
@@ -634,10 +633,9 @@ function DeviceRow({
           <span className="truncate font-mono" title={server.mcpUrl}>
             {new URL(server.mcpUrl).host}
           </span>
-          <span className="text-muted-foreground/80">
-            {server.local ? "On this PC" : "Through T3 Connect"}
-            {server.signedIn && server.signedInAt ? ` · signed in ${fmtWhen(server.signedInAt).toLowerCase()}` : ""}
-          </span>
+          {server.signedIn && server.signedInAt ? (
+            <span className="text-muted-foreground/80">Signed in {fmtWhen(server.signedInAt).toLowerCase()}</span>
+          ) : null}
         </span>
       }
       control={

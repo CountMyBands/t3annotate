@@ -151,7 +151,7 @@ export function HomePage({ api }: { api: HomeApi }) {
           <h2 className="font-semibold text-base">Recent annotations</h2>
           {overview.sessions.length > 0 ? (
             <Button size="xs" variant="ghost" onClick={() => api.go("history")}>
-              View all <ArrowRightIcon />
+              View all
             </Button>
           ) : null}
         </div>
@@ -266,7 +266,6 @@ export function HistoryPage({ api }: { api: HomeApi }) {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="History"
-        description="Every annotation you've recorded. Play it, open its files, or send it to a thread."
         action={
           <Button size="sm" variant="outline" onClick={() => window.t3annotate.send("home:openPath", overview.recordingsDir)}>
             <FolderOpenIcon /> Open folder
@@ -284,7 +283,7 @@ export function HistoryPage({ api }: { api: HomeApi }) {
       ) : null}
       {overview.sessions.length === 0 ? (
         <div className="rounded-xl border border-border/60 border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
-          No annotations yet. Press <Shortcut accelerator={overview.settings.hotkey} /> anywhere to record one; it shows up here.
+          No annotations yet. Press <Shortcut accelerator={overview.settings.hotkey} /> anywhere to record one.
         </div>
       ) : (
         <div className="flex flex-col divide-y divide-border/50 rounded-xl border border-border/60 bg-card/40 shadow-xs/5">

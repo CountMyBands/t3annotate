@@ -124,7 +124,7 @@ export function HomeApp() {
             {NAV.map((group, i) => (
               <div key={i} className="flex flex-col gap-0.5" role="group" aria-labelledby={group.heading ? `nav-${i}` : undefined}>
                 {group.heading ? (
-                  <h3 id={`nav-${i}`} className="px-2 pb-1 text-xs font-medium text-sidebar-muted-foreground/80">
+                  <h3 id={`nav-${i}`} className="px-[var(--sidebar-row-content-inset)] pb-1 text-xs font-medium text-sidebar-muted-foreground/80">
                     {group.heading}
                   </h3>
                 ) : null}
