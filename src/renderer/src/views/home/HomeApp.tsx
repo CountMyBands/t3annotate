@@ -104,9 +104,15 @@ export function HomeApp() {
     <div className="flex h-full bg-background text-foreground">
       {sidebar ? (
         <aside className="flex w-52 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
-          {/* Drag strip level with the top bar. */}
-          <div className="h-10 shrink-0 [-webkit-app-region:drag]" />
-          <nav className="flex flex-1 flex-col gap-4 px-2">
+          {/* App name, level with the top bar (and a drag handle for the window), on the nav rows'
+              icon column, gap and label line. */}
+          <div className="px-2 [-webkit-app-region:drag]">
+            <div className="flex h-10 items-center gap-[var(--sidebar-control-gap)] px-[var(--sidebar-row-content-inset)]">
+              <img src={logoUrl} alt="" className="size-4 shrink-0" draggable={false} />
+              <span className="whitespace-nowrap font-semibold text-sm">T3 Annotate</span>
+            </div>
+          </div>
+          <nav className="flex flex-1 flex-col gap-4 px-2 pt-2">
             {NAV.map((group, i) => (
               <div key={i} className="flex flex-col gap-0.5">
                 {group.map((item) => (
@@ -118,13 +124,9 @@ export function HomeApp() {
             ))}
           </nav>
           <div className="p-2">
-            {/* Same icon column, gap and label line as the nav rows above. */}
-            <div className="flex h-10 items-center gap-[var(--sidebar-control-gap)] ps-[var(--sidebar-row-content-inset)]">
-              <img src={logoUrl} alt="" className="size-4 shrink-0" draggable={false} />
-              <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                <span className="whitespace-nowrap font-medium text-sm">T3 Annotate</span>
-                <span className="text-xs text-muted-foreground tabular-nums">{overview.version}</span>
-              </span>
+            {/* Version and updates, like T3 Code's sidebar corner. */}
+            <div className="flex h-10 items-center ps-[var(--sidebar-row-content-inset)]">
+              <span className="flex-1 text-xs text-muted-foreground tabular-nums">Version {overview.version}</span>
               <UpdateButton />
             </div>
           </div>

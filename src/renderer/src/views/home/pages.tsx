@@ -48,8 +48,6 @@ function Shortcut({ accelerator }: { accelerator: string }) {
   );
 }
 
-const triggerName = (s: Overview["settings"]) => triggerLabel(s);
-
 function SimpleSelect({
   items,
   value,
@@ -105,7 +103,6 @@ export function HomePage({ api }: { api: HomeApi }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="T3 Annotate" />
       <SetupBanner />
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between px-2">
@@ -153,7 +150,11 @@ export function HomePage({ api }: { api: HomeApi }) {
         <StartRow
           icon={<MousePointer2Icon />}
           title="Point with the laser"
-          description={`${overview.settings.laserMode === "toggle" ? "Press" : "Hold"} ${triggerName(overview.settings)} and circle things while you talk.`}
+          description={
+            overview.settings.laserMode === "toggle"
+              ? "Press it once to draw, again to stop, and circle things while you talk."
+              : "Hold it and circle things while you talk."
+          }
           onClick={() => api.go("configuration")}
           right={
             <Kbd variant="outline">{triggerLabel(overview.settings)}</Kbd>
