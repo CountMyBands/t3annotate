@@ -19,7 +19,13 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      # Builds the installer and publishes it, with latest.yml for auto-updates, to this tag's release.
+      # Create the release first: electron-builder uploads its files in parallel, and if no release
+      # exists yet each upload can create its own (duplicate releases, or one left as a draft).
+      - run: gh release create "$GITHUB_REF_NAME" --title "T3 Annotate ${GITHUB_REF_NAME#v}" --generate-notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Builds the installer and uploads it, with latest.yml for auto-updates, to that release.
       - run: npm run release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
