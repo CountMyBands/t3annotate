@@ -10,24 +10,29 @@ const sidebarMenuButton =
 export function SidebarItem({
   active,
   icon,
+  trailing,
   children,
   ...props
-}: ComponentProps<"button"> & { active?: boolean; icon: ReactNode }) {
+}: ComponentProps<"button"> & { active?: boolean; icon: ReactNode; trailing?: ReactNode }) {
   return (
-    <button type="button" data-active={active} className={sidebarMenuButton} {...props}>
+    <button type="button" data-active={active} aria-current={active ? "page" : undefined} className={sidebarMenuButton} {...props}>
       {icon}
-      <span>{children}</span>
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {trailing}
     </button>
   );
 }
 
 export function SettingsSection({
   title,
+  description,
   headerAction,
   children,
   className,
 }: {
   title?: string;
+  /** One line under the title saying what the section is for. */
+  description?: ReactNode;
   headerAction?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -36,7 +41,10 @@ export function SettingsSection({
     <section className={cn(title && "space-y-2.5", className)}>
       {title ? (
         <div className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4">
-          <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">{title}</h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">{title}</h2>
+            {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+          </div>
           {headerAction ? <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div> : null}
         </div>
       ) : null}

@@ -14,7 +14,7 @@ Everything lives in `%APPDATA%\t3annotate`:
 | `t3-auth.json` | The T3 Code sign-in token (valid 30 days) |
 | `logs\main.log` | What the app did, for troubleshooting |
 
-Recordings stay until you delete them (History, or Configuration > Keep recordings). Uninstalling leaves this folder in place; delete it to remove everything.
+Recordings stay until you delete them (History, or Settings > Capture & laser > Delete old recordings). Uninstalling leaves this folder in place; delete it to remove everything.
 
 ## Sent over the network
 

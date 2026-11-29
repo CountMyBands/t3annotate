@@ -1,14 +1,15 @@
 // The home window: Superwhisper's layout (sidebar, top bar with the mic, stats, get started,
-// recent items) built from T3 Code's tokens and components.
+// recent items) built from T3 Code's tokens and components. Settings are one labeled sidebar
+// group, like T3 Code's own settings.
 import {
+  AudioLinesIcon,
   BookTextIcon,
-  CpuIcon,
   HistoryIcon,
   HouseIcon,
+  MousePointer2Icon,
   PanelLeftIcon,
   PlugIcon,
-  SlidersHorizontalIcon,
-  Volume2Icon,
+  Settings2Icon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -17,12 +18,13 @@ import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import type { HomeSettings, Overview } from "../../../../shared/types";
 import { MicSelect, useMicDevices } from "./mic";
-import { ConfigurationPage, HistoryPage, HomePage, SoundPage, SpeechPage, T3Page, VocabularyPage } from "./pages";
+import { HistoryPage, HomePage, VocabularyPage } from "./pages";
+import { AudioSettings, CaptureSettings, GeneralSettings, T3Settings } from "./settings";
 import logoUrl from "~/assets/logo.svg";
 import { SidebarItem } from "./parts";
 import { UpdateCorner } from "./UpdateButton";
 
-export type Page = "home" | "history" | "vocabulary" | "configuration" | "sound" | "speech" | "t3";
+export type Page = "home" | "history" | "vocabulary" | "general" | "capture" | "audio" | "t3";
 
 export interface HomeApi {
   overview: Overview;
@@ -31,18 +33,24 @@ export interface HomeApi {
   setOverview(next: Overview): void;
 }
 
-const NAV: Array<Array<{ page: Page; label: string; icon: React.ReactNode }>> = [
-  [
-    { page: "home", label: "Home", icon: <HouseIcon /> },
-    { page: "history", label: "History", icon: <HistoryIcon /> },
-  ],
-  [{ page: "vocabulary", label: "Vocabulary", icon: <BookTextIcon /> }],
-  [
-    { page: "configuration", label: "Configuration", icon: <SlidersHorizontalIcon /> },
-    { page: "sound", label: "Sound", icon: <Volume2Icon /> },
-    { page: "speech", label: "Speech model", icon: <CpuIcon /> },
-  ],
-  [{ page: "t3", label: "T3 Code", icon: <PlugIcon /> }],
+// Like T3 Code's settings sidebar: groups with a small heading, the first one unlabeled.
+const NAV: Array<{ heading?: string; items: Array<{ page: Page; label: string; icon: React.ReactNode }> }> = [
+  {
+    items: [
+      { page: "home", label: "Home", icon: <HouseIcon /> },
+      { page: "history", label: "History", icon: <HistoryIcon /> },
+      { page: "vocabulary", label: "Vocabulary", icon: <BookTextIcon /> },
+    ],
+  },
+  {
+    heading: "Settings",
+    items: [
+      { page: "general", label: "General", icon: <Settings2Icon /> },
+      { page: "capture", label: "Capture & laser", icon: <MousePointer2Icon /> },
+      { page: "audio", label: "Audio & speech", icon: <AudioLinesIcon /> },
+      { page: "t3", label: "Connect", icon: <PlugIcon /> },
+    ],
+  },
 ];
 
 export function HomeApp() {
@@ -114,9 +122,24 @@ export function HomeApp() {
           </div>
           <nav className="flex flex-1 flex-col gap-4 px-2 pt-2">
             {NAV.map((group, i) => (
-              <div key={i} className="flex flex-col gap-0.5">
-                {group.map((item) => (
-                  <SidebarItem key={item.page} active={page === item.page} icon={item.icon} onClick={() => setPage(item.page)}>
+              <div key={i} className="flex flex-col gap-0.5" role="group" aria-labelledby={group.heading ? `nav-${i}` : undefined}>
+                {group.heading ? (
+                  <h3 id={`nav-${i}`} className="px-2 pb-1 text-xs font-medium text-sidebar-muted-foreground/80">
+                    {group.heading}
+                  </h3>
+                ) : null}
+                {group.items.map((item) => (
+                  <SidebarItem
+                    key={item.page}
+                    active={page === item.page}
+                    icon={item.icon}
+                    onClick={() => setPage(item.page)}
+                    trailing={
+                      item.page === "t3" && !overview.t3.signedIn ? (
+                        <span className="size-1.5 rounded-full bg-warning" title="Not signed in to T3 Code" aria-label="Not signed in" />
+                      ) : null
+                    }
+                  >
                     {item.label}
                   </SidebarItem>
                 ))}
@@ -157,10 +180,10 @@ export function HomeApp() {
             {page === "home" && <HomePage api={api} />}
             {page === "history" && <HistoryPage api={api} />}
             {page === "vocabulary" && <VocabularyPage api={api} />}
-            {page === "configuration" && <ConfigurationPage api={api} />}
-            {page === "sound" && <SoundPage api={api} devices={devices} />}
-            {page === "speech" && <SpeechPage api={api} />}
-            {page === "t3" && <T3Page api={api} />}
+            {page === "general" && <GeneralSettings api={api} />}
+            {page === "capture" && <CaptureSettings api={api} />}
+            {page === "audio" && <AudioSettings api={api} devices={devices} />}
+            {page === "t3" && <T3Settings api={api} />}
           </div>
         </ScrollArea>
       </main>

@@ -1,6 +1,6 @@
 // The Superwhisper-style overlay: a small pill while recording that expands into the
 // review card. The window is sized to whatever this renders.
-import { CheckIcon, CircleAlertIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, SquareIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Kbd, KbdGroup } from "~/components/ui/kbd";
@@ -28,7 +28,7 @@ export function Pill() {
     return window.t3annotate.on("pill:layout", (l) => setRoomBelow(!!(l as { roomBelow: boolean }).roomBelow));
   }, []);
 
-  // Optional start/stop tones (Configuration > Sound cues).
+  // Optional start/stop tones (Settings > Audio & speech > Sound cues).
   useEffect(
     () =>
       window.t3annotate.on("pill:cue", (kind) => {
@@ -169,7 +169,11 @@ function PillSurface({ state, levels, device }: { state: PillState; levels: numb
           <span className="shrink-0">Sent to</span>
           <ProjectIcon thread={state.thread} />
           <span className="truncate font-medium">{state.thread.title}</span>
-          {state.images > 0 ? <span className="shrink-0 text-muted-foreground">· {state.images} images</span> : null}
+          {state.images > 0 ? (
+            <span className="shrink-0 text-muted-foreground">
+              · {state.images} {state.images === 1 ? "image" : "images"}
+            </span>
+          ) : null}
         </span>
       </div>
     );
@@ -213,7 +217,8 @@ function Recording({
   const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
   return (
-    <div className={cn(surface, "max-w-[40rem]")} title={device ? `Mic: ${device}` : undefined}>
+    // Drag it by anything but the buttons (see the pointerdown handler above).
+    <div className={cn(surface, "max-w-[40rem] cursor-grab pe-2 active:cursor-grabbing")} title={device ? `Mic: ${device}` : undefined}>
       <span className="t3annotate-rec-dot size-2.5 shrink-0 rounded-full bg-laser" />
       <span className="w-9 shrink-0 font-medium text-sm tabular-nums">{time}</span>
       <span className="flex h-5 shrink-0 items-center gap-0.5" aria-hidden>
@@ -228,13 +233,30 @@ function Recording({
       <span className={cn("min-w-0 truncate text-sm", state.hint ? "text-warning-foreground" : "text-muted-foreground")}>
         {state.hint ?? state.laserHint}
       </span>
-      {!state.hint ? (
-        <KbdGroup className="shrink-0">
+      <Button
+        size="xs"
+        variant="secondary"
+        className="shrink-0 rounded-full"
+        title="Stop and review"
+        onClick={() => window.t3annotate.send("pill:finish")}
+      >
+        <SquareIcon className="size-2.5 fill-current" /> Stop
+        <KbdGroup className="-me-1 ms-0.5">
           {shortcutKeys(state.finishKeys).map((k) => (
             <Kbd key={k}>{k}</Kbd>
           ))}
         </KbdGroup>
-      ) : null}
+      </Button>
+      <Button
+        size="icon-xs"
+        variant="ghost-muted"
+        className="-ms-1.5 shrink-0 rounded-full"
+        aria-label="Cancel the recording"
+        title="Cancel the recording, without transcribing it"
+        onClick={() => window.t3annotate.send("pill:cancel")}
+      >
+        <XIcon />
+      </Button>
     </div>
   );
 }

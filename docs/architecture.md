@@ -6,7 +6,7 @@ T3 Annotate is an Electron app (Electron, electron-vite, React, Tailwind and Bas
 | ------ | ---------- |
 | `overlay` | One per display: full-screen, transparent, click-through, always on top. Draws the laser on a canvas. It **is** captured by the recording, so frames show your strokes. |
 | `pill` | The small recording pill at the bottom of the screen, which grows into the review card. Hidden from screen capture (`setContentProtection`). Also records the microphone. |
-| `home` | The main window: Home, History, Vocabulary, Configuration, Sound, Speech model, T3 Code. |
+| `home` | The main window: Home, History, Vocabulary, and Settings (General, Capture & laser, Audio & speech, Connect). |
 
 ## One annotation, start to finish
 

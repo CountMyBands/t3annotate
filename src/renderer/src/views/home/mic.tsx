@@ -1,5 +1,5 @@
 // Microphone list, picker and a live level meter for the home window.
-import { MicIcon } from "lucide-react";
+import { MicIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { cn } from "~/lib/utils";
@@ -70,7 +70,15 @@ export function MicSelect({
       <SelectTrigger variant={variant} size={variant === "ghost" ? "xs" : "default"} className={cn("min-w-0", className)}>
         <MicIcon className="size-3.5 opacity-70" />
         <SelectValue className="min-w-0 flex-1 truncate" />
-        {missing ? <span className="text-warning-foreground text-xs">(unplugged)</span> : null}
+        {/* The trigger shows the default it fell back to, so say the chosen mic is the one missing. */}
+        {missing ? (
+          <span
+            className="flex shrink-0 items-center gap-1 text-warning-foreground text-xs"
+            title="The mic you chose is unplugged, so the default is used"
+          >
+            <TriangleAlertIcon className="size-3.5" /> Your mic is unplugged
+          </span>
+        ) : null}
       </SelectTrigger>
       <SelectPopup alignItemWithTrigger={false} matchTriggerWidth={false} className="min-w-64">
         {items.map((item) => (

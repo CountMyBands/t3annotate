@@ -521,7 +521,7 @@ function maybeHintLockedCursor(session: Live, stroke: Stroke): void {
 /** What the recording pill says about pointing, e.g. "Hold side button to point". */
 function laserHint(s: Settings): string {
   const name = triggerLabel(s);
-  return s.laserMode === "toggle" ? `Press ${name} to point, again to stop` : `Hold ${name} to point`;
+  return s.laserMode === "toggle" ? `Tap ${name} to point` : `Hold ${name} to point`;
 }
 
 /** Throws away the annotation being recorded (cancel shortcut). */
@@ -818,11 +818,11 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     }
   }
   if (target.newThreadProjectId) {
-    return { ok: false, error: `Sign in to ${serverLabel(server)} (T3 Code page) to make a new thread.` };
+    return { ok: false, error: `Sign in to ${serverLabel(server)} (Settings > Connect) to make a new thread.` };
   }
   // Without a sign-in, the t3 command line can only reach this PC's server.
   if (!server.isLocal) {
-    return { ok: false, error: `Sign in to ${serverLabel(server)} (T3 Code page) to send there.` };
+    return { ok: false, error: `Sign in to ${serverLabel(server)} (Settings > Connect) to send there.` };
   }
   const message = brief({ ...base, attached: [], inlinePaths: true });
   try {
@@ -1082,6 +1082,11 @@ function wireIpc(): void {
   ipcMain.handle("pill:getLayout", () => ({ roomBelow: pickerRoomBelow }));
   ipcMain.on("pill:dragStart", () => startPillDrag());
   ipcMain.on("pill:dragEnd", () => endPillDrag());
+  // The recording pill's own Stop and cancel buttons.
+  ipcMain.on("pill:finish", () => {
+    if (live) void toggle();
+  });
+  ipcMain.on("pill:cancel", () => void cancelWalkthrough());
   ipcMain.on("pill:mouse", (_e, overCard: boolean) => {
     if (!pill || pill.isDestroyed()) return;
     if (overCard) pill.setIgnoreMouseEvents(false);
@@ -1436,7 +1441,7 @@ void app.whenReady().then(() => {
     applyHotkey(hotkey);
   } catch (error) {
     console.error(errorText(error));
-    tray.displayBalloon?.({ title: "T3 Annotate", content: `${errorText(error)} Pick another one in T3 Annotate > Configuration.` });
+    tray.displayBalloon?.({ title: "T3 Annotate", content: `${errorText(error)} Pick another one in T3 Annotate > Settings > General.` });
   }
 
   if (modelsPresent()) loadSpeech();

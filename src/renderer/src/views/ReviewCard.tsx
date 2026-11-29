@@ -46,6 +46,13 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
   const titleRef = useRef<HTMLInputElement>(null);
   // Notes start folded: the frames strip and the thread picker are usually all you need.
   const [notesOpen, setNotesOpen] = useState(false);
+  // Discard deletes the recording, so it asks once; the confirm times out.
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  useEffect(() => {
+    if (!confirmDiscard) return;
+    const t = setTimeout(() => setConfirmDiscard(false), 3000);
+    return () => clearTimeout(t);
+  }, [confirmDiscard]);
 
   const applyThreads = useCallback((result: ThreadListResult) => {
     setThreads(result);
@@ -156,6 +163,16 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
         >
           <FolderOpenIcon />
         </Button>
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label="Close and keep it in History"
+          title="Close and keep it in History"
+          disabled={sending}
+          onClick={() => window.t3annotate.send("session:discard", false)}
+        >
+          <XIcon />
+        </Button>
       </div>
 
       
@@ -178,7 +195,8 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
                 className={cn("size-4 text-muted-foreground transition-transform duration-150", notesOpen && "rotate-90")}
               />
               <span className="font-medium text-sm">
-                Recorded {notes.length} {notes.length === 1 ? "event" : "events"} (duration: {fmt(session.durationMs)})
+                {notes.length} {notes.length === 1 ? "note" : "notes"}
+                <span className="font-normal text-muted-foreground"> · {fmt(session.durationMs)}</span>
               </span>
               {threads?.signedIn && images > 0 ? (
                 <span className="text-xs text-muted-foreground">
@@ -236,6 +254,13 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
         </div>
       ) : null}
 
+      {threads?.signedIn && threads.error && threads.threads.length === 0 && !loadingThreads ? (
+        <div className="mx-4 my-3 flex items-start gap-2 rounded-lg bg-warning/8 px-3 py-2 text-xs break-words text-warning-foreground dark:bg-warning/16">
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0">Couldn't load your threads. {threads.error}</span>
+        </div>
+      ) : null}
+
       {threads && !threads.signedIn ? (
         <div className="px-4 py-3">
           <div className="flex items-center gap-2 rounded-lg bg-info/8 px-3 py-2 text-xs text-info-foreground dark:bg-info/16">
@@ -264,8 +289,14 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
             side={pickerSide}
           />
         </div>
-        <Button size="sm" variant="ghost" onClick={() => window.t3annotate.send("session:discard", true)} disabled={sending}>
-          Discard
+        <Button
+          size="sm"
+          variant={confirmDiscard ? "destructive" : "ghost"}
+          title={confirmDiscard ? undefined : "Delete this recording"}
+          onClick={() => (confirmDiscard ? window.t3annotate.send("session:discard", true) : setConfirmDiscard(true))}
+          disabled={sending}
+        >
+          {confirmDiscard ? "Delete recording" : "Discard"}
         </Button>
         <Button size="sm" onClick={() => void send()} disabled={!canSend || notes.length === 0}>
           {sending ? <Spinner size="sm" /> : null}

@@ -1,12 +1,11 @@
-// Pages of the home window.
+// Pages of the home window that aren't settings (those are in settings.tsx).
 import {
   ArrowRightIcon,
   BookTextIcon,
   FolderOpenIcon,
-  LogInIcon,
-  LogOutIcon,
   MousePointer2Icon,
   PlayIcon,
+  PlugIcon,
   PlusIcon,
   ScanLineIcon,
   SendIcon,
@@ -15,26 +14,20 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Kbd, KbdGroup } from "~/components/ui/kbd";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
-import { Switch } from "~/components/ui/switch";
-import { NumberField, NumberFieldDecrement, NumberFieldGroup, NumberFieldIncrement, NumberFieldInput } from "~/components/ui/number-field";
 import { cn } from "~/lib/utils";
-import { MOUSE_LABELS, MOUSE_PREFIX, type MouseButtonName, shortcutKeys, triggerLabel } from "../../../../shared/labels";
+import { shortcutKeys, triggerLabel } from "../../../../shared/labels";
 import type { Overview, SendResult, SessionSummary, ThreadListResult, ThreadOption } from "../../../../shared/types";
 import { ProjectIcon } from "~/components/ProjectIcon";
 import { ThreadCombobox } from "../ThreadCombobox";
 import { SetupBanner } from "./SetupBanner";
-import { PairingCode, usePairingCode } from "../PairingCode";
 import type { HomeApi } from "./HomeApp";
-import { LevelMeter, MicSelect, useMicLevel, type MicDevice } from "./mic";
-import { fileUrl, fmtDuration, fmtWhen, hotkeyLabel, PageHeader, SettingsRow, SettingsSection } from "./parts";
-
-const cleanError = (e: unknown) =>
-  String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+import { fileUrl, fmtDuration, fmtWhen, PageHeader, SettingsSection } from "./parts";
 
 function Shortcut({ accelerator }: { accelerator: string }) {
   return (
@@ -45,33 +38,6 @@ function Shortcut({ accelerator }: { accelerator: string }) {
         </Kbd>
       ))}
     </KbdGroup>
-  );
-}
-
-function SimpleSelect({
-  items,
-  value,
-  onChange,
-  className,
-}: {
-  items: Array<{ value: string; label: string }>;
-  value: string;
-  onChange(value: string): void;
-  className?: string;
-}) {
-  return (
-    <Select items={items} value={value} onValueChange={(v) => v != null && onChange(String(v))}>
-      <SelectTrigger className={cn("w-52", className)}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectPopup>
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectPopup>
-    </Select>
   );
 }
 
@@ -104,46 +70,40 @@ export function HomePage({ api }: { api: HomeApi }) {
   return (
     <div className="flex flex-col gap-6">
       <SetupBanner />
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-center justify-between px-2">
-          <Select items={RANGES} value={range} onValueChange={(v) => v && setRange(String(v))}>
-            <SelectTrigger variant="ghost" size="xs" className="w-auto min-w-0 font-medium text-foreground">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup alignItemWithTrigger={false} matchTriggerWidth={false} className="min-w-36">
-              {RANGES.map((r) => (
-                <SelectItem key={r.value} value={r.value}>
-                  {r.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            title="Open the recordings folder"
-            aria-label="Open the recordings folder"
-            onClick={() => window.t3annotate.send("home:openPath", overview.recordingsDir)}
-          >
-            <FolderOpenIcon />
-          </Button>
-        </div>
-        <div className="grid grid-cols-4 gap-4 rounded-xl border border-border/60 bg-card/40 px-4 py-3.5 shadow-xs/5">
-          {stats.map((s) => (
-            <div key={s.label} className="min-w-0">
-              <div className="truncate font-medium text-2xl tabular-nums">{s.value}</div>
-              <div className="text-xs text-muted-foreground">{s.label}</div>
-            </div>
-          ))}
-        </div>
-      </div>
+      {overview.sessions.length > 0 ? (
+        <section className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between ps-4 pe-2">
+            <h2 className="font-semibold text-base">Activity</h2>
+            <Select items={RANGES} value={range} onValueChange={(v) => v && setRange(String(v))}>
+              <SelectTrigger variant="ghost" size="xs" className="w-auto min-w-0 font-medium text-foreground">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup alignItemWithTrigger={false} matchTriggerWidth={false} className="min-w-36">
+                {RANGES.map((r) => (
+                  <SelectItem key={r.value} value={r.value}>
+                    {r.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+          <div className="grid grid-cols-4 gap-4 rounded-xl border border-border/60 bg-card/40 px-4 py-3.5 shadow-xs/5">
+            {stats.map((s) => (
+              <div key={s.label} className="min-w-0">
+                <div className="truncate font-medium text-2xl tabular-nums">{s.value}</div>
+                <div className="text-xs text-muted-foreground">{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <section className="flex flex-col gap-1">
         <h2 className="px-4 pb-1 font-semibold text-base">Get started</h2>
         <StartRow
           icon={<ScanLineIcon />}
           title="Start an annotation"
-          description="Record your screen and voice, then send it to a T3 thread."
+          description="Record your screen and voice, then send it to T3."
           onClick={() => window.t3annotate.send("home:startWalkthrough")}
           right={<Shortcut accelerator={overview.settings.hotkey} />}
         />
@@ -155,32 +115,28 @@ export function HomePage({ api }: { api: HomeApi }) {
               ? "Press it once to draw, again to stop, and circle things while you talk."
               : "Hold it and circle things while you talk."
           }
-          onClick={() => api.go("configuration")}
+          onClick={() => api.go("capture")}
           right={
             <Kbd variant="outline">{triggerLabel(overview.settings)}</Kbd>
           }
         />
         <StartRow
-          icon={<SendIcon />}
+          icon={<PlugIcon />}
           title="Connect to T3 Code"
           description={
             overview.t3.signedIn
-              ? "Signed in. Frames arrive in your threads as images."
+              ? "Frames arrive in your threads as images."
               : "Sign in once so frames arrive in your threads as images."
           }
           onClick={() => api.go("t3")}
           right={
-            overview.t3.signedIn ? (
-              <span className="text-xs text-muted-foreground">Signed in</span>
-            ) : (
-              <span className="text-xs text-warning-foreground">Not signed in</span>
-            )
+            overview.t3.signedIn ? <Badge variant="success">Signed in</Badge> : <Badge variant="warning">Not signed in</Badge>
           }
         />
         <StartRow
           icon={<BookTextIcon />}
           title="Add vocabulary"
-          description="Fix words Parakeet mishears, like game and character names."
+          description="Fix names the speech model gets wrong."
           onClick={() => api.go("vocabulary")}
           right={
             <span className="text-xs text-muted-foreground tabular-nums">
@@ -195,13 +151,13 @@ export function HomePage({ api }: { api: HomeApi }) {
           <h2 className="font-semibold text-base">Recent annotations</h2>
           {overview.sessions.length > 0 ? (
             <Button size="xs" variant="ghost" onClick={() => api.go("history")}>
-              History
+              View all <ArrowRightIcon />
             </Button>
           ) : null}
         </div>
         {overview.sessions.length === 0 ? (
           <div className="rounded-xl border border-border/60 border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-            No annotations yet. Press <Shortcut accelerator={overview.settings.hotkey} /> in a game to record one.
+            No annotations yet. Press <Shortcut accelerator={overview.settings.hotkey} /> anywhere to record one.
           </div>
         ) : (
           <div className="flex flex-col divide-y divide-border/50 rounded-xl border border-border/60 bg-card/40 shadow-xs/5">
@@ -215,7 +171,9 @@ export function HomePage({ api }: { api: HomeApi }) {
                 <Thumb session={s} className="h-14 w-24" />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 text-sm">
-                    <span className="truncate font-medium">{s.preview || `${s.notes} ${s.notes === 1 ? "note" : "notes"}`}</span>
+                    <span className="truncate font-medium">
+                      {s.title || s.preview || `${s.notes} ${s.notes === 1 ? "note" : "notes"}`}
+                    </span>
                   </span>
                   <span className="mt-1 block truncate text-xs text-muted-foreground">
                     {[fmtWhen(s.startedAt), s.app, s.sentTo ? "Sent" : "Not sent"].filter(Boolean).join(" · ")}
@@ -308,15 +266,25 @@ export function HistoryPage({ api }: { api: HomeApi }) {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="History"
+        description="Every annotation you've recorded. Play it, open its files, or send it to a thread."
         action={
           <Button size="sm" variant="outline" onClick={() => window.t3annotate.send("home:openPath", overview.recordingsDir)}>
             <FolderOpenIcon /> Open folder
           </Button>
         }
       />
+      {threads?.error && threads.threads.length === 0 && overview.sessions.length > 0 ? (
+        <div className="flex items-start gap-2 rounded-lg bg-warning/8 px-3 py-2 text-xs text-warning-foreground dark:bg-warning/16">
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 break-words">Couldn't load your T3 threads, so sending is off. {threads.error}</span>
+          <Button size="xs" variant="outline" onClick={() => api.go("t3")}>
+            Open Connect
+          </Button>
+        </div>
+      ) : null}
       {overview.sessions.length === 0 ? (
         <div className="rounded-xl border border-border/60 border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
-          Nothing recorded yet.
+          No annotations yet. Press <Shortcut accelerator={overview.settings.hotkey} /> anywhere to record one; it shows up here.
         </div>
       ) : (
         <div className="flex flex-col divide-y divide-border/50 rounded-xl border border-border/60 bg-card/40 shadow-xs/5">
@@ -412,6 +380,13 @@ function SessionRow({
         </div>
       </div>
 
+      {/* A failed send keeps its target, so its error shows above the send bar. */}
+      {target && result ? (
+        <div className="mx-3 mb-1 flex items-start gap-1.5 text-xs break-words text-destructive-foreground">
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0">{result}</span>
+        </div>
+      ) : null}
       {/* Where it went, and sending it somewhere else. */}
       <div className="flex min-h-10 items-center gap-2 px-3 pb-2">
         {target ? (
@@ -423,12 +398,20 @@ function SessionRow({
               <span className="truncate font-medium">{target.newThread ? target.projectTitle : target.title}</span>
               {target.newThread ? null : <span className="shrink-0 text-muted-foreground">· {target.projectTitle}</span>}
             </span>
-            <Button size="xs" variant="ghost" disabled={sending} onClick={() => setTarget(null)}>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={sending}
+              onClick={() => {
+                setTarget(null);
+                setResult(null);
+              }}
+            >
               Cancel
             </Button>
             <Button size="xs" disabled={sending} onClick={() => void resend()}>
               {sending ? <Spinner size="sm" /> : <SendIcon />}
-              {sending ? "Sending…" : "Send"}
+              {sending ? "Sending…" : result ? "Try again" : "Send"}
             </Button>
           </>
         ) : (
@@ -464,7 +447,7 @@ function SessionRow({
               onChange={setTarget}
               align="end"
               popupClassName="w-80"
-              trigger={<Button size="xs" variant="outline" disabled={!threads?.threads.length} />}
+              trigger={<Button size="xs" variant="outline" disabled={!threads?.threads.length && !threads?.projects?.length} />}
             >
               {threads ? <SendIcon /> : <Spinner size="sm" />}
               {sentTo.length ? "Send to another thread" : "Send to a thread"}
@@ -481,6 +464,8 @@ function SessionRow({
 export function VocabularyPage({ api }: { api: HomeApi }) {
   const initial = Object.entries(api.overview.settings.replacements).map(([from, to]) => ({ from, to }));
   const [rows, setRows] = useState(initial);
+  // Focus the row Add just made.
+  const [added, setAdded] = useState(false);
   const save = (next: typeof rows) => {
     setRows(next);
     const map: Record<string, string> = {};
@@ -491,18 +476,28 @@ export function VocabularyPage({ api }: { api: HomeApi }) {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Vocabulary"
-        description="Parakeet sometimes mishears names. Each rule rewrites what it heard before your notes are built."
+        description="The speech model sometimes mishears names. Each word fix rewrites what it heard before your notes are built."
       />
       <SettingsSection
         title="Word fixes"
+        description="Matches whole words, ignoring case. Applies to new annotations."
         headerAction={
-          <Button size="xs" variant="outline" onClick={() => setRows([...rows, { from: "", to: "" }])}>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setRows([...rows, { from: "", to: "" }]);
+              setAdded(true);
+            }}
+          >
             <PlusIcon /> Add
           </Button>
         }
       >
         {rows.length === 0 ? (
-          <div className="px-4 py-6 text-center text-sm text-muted-foreground">No word fixes yet.</div>
+          <div className="px-4 py-6 text-center text-sm text-muted-foreground">
+            No word fixes yet. Add one for a name it gets wrong, like "row blocks" → "Roblox".
+          </div>
         ) : null}
         {rows.length > 0 ? (
           <div data-slot="settings-row" className="flex items-center gap-2 px-4 pt-3 pb-1 text-xs text-muted-foreground">
@@ -523,6 +518,7 @@ export function VocabularyPage({ api }: { api: HomeApi }) {
               aria-label="Heard"
               size="sm"
               placeholder="row blocks"
+              autoFocus={added && i === rows.length - 1}
               value={row.from}
               onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, from: e.target.value } : r)))}
               onBlur={() => save(rows)}
@@ -536,6 +532,7 @@ export function VocabularyPage({ api }: { api: HomeApi }) {
               value={row.to}
               onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, to: e.target.value } : r)))}
               onBlur={() => save(rows)}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             />
             <Button size="icon-xs" variant="ghost-destructive" aria-label="Remove word fix" onClick={() => save(rows.filter((_, j) => j !== i))}>
               <XIcon />
@@ -543,600 +540,6 @@ export function VocabularyPage({ api }: { api: HomeApi }) {
           </div>
         ))}
       </SettingsSection>
-      <p className="px-4 text-xs text-muted-foreground">
-        Matches whole words, ignoring case. Applies to new annotations.
-      </p>
-    </div>
-  );
-}
-
-// ── Configuration ───────────────────────────────────────────────────────────────────────
-
-export function ConfigurationPage({ api }: { api: HomeApi }) {
-  const { overview } = api;
-  const s = overview.settings;
-  const [error, setError] = useState<string | null>(null);
-  const set = async (patch: Parameters<HomeApi["update"]>[0]) => setError(await api.update(patch));
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Configuration" />
-      {error ? (
-        <div className="flex items-center gap-2 rounded-lg bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground dark:bg-destructive/16">
-          <TriangleAlertIcon className="size-3.5" /> {error}
-        </div>
-      ) : null}
-
-      <SettingsSection title="Shortcuts">
-        <SettingsRow
-          title="Start and finish an annotation"
-          description="A key combination or a mouse button (middle, back or forward)."
-          control={<BindingField kind="shortcut" value={s.hotkey} onShortcut={(hotkey) => void set({ hotkey })} />}
-        />
-        <SettingsRow
-          title="Cancel the recording"
-          description="Throws away the annotation you're recording, without transcribing it."
-          control={
-            <BindingField
-              kind="shortcut"
-              value={s.cancelHotkey}
-              onShortcut={(cancelHotkey) => void set({ cancelHotkey })}
-              onClear={s.cancelHotkey ? () => void set({ cancelHotkey: "" }) : undefined}
-            />
-          }
-        />
-        <SettingsRow
-          title="Laser trigger"
-          description="Any key, or the middle, right, back or forward mouse button. Only taken over while recording."
-          control={
-            <BindingField
-              kind="trigger"
-              value={s.laserButton === "key" ? `key:${s.laserKey?.label ?? ""}` : `${MOUSE_PREFIX}${s.laserButton}`}
-              onTrigger={(laserButton, laserKey) => void set({ laserButton, laserKey })}
-            />
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection title="Laser">
-        <SettingsRow
-          title="Click to toggle"
-          description={
-            s.laserMode === "toggle"
-              ? "Press the trigger once to start drawing and again to stop. Easier for long strokes."
-              : "Off: draw while you hold the trigger; the trail fades when you let go."
-          }
-          control={
-            <Switch
-              checked={s.laserMode === "toggle"}
-              onCheckedChange={(on) => void set({ laserMode: on ? "toggle" : "hold" })}
-            />
-          }
-        />
-        <SettingsRow
-          title="Trail fade"
-          description="How long a stroke stays on screen after it ends."
-          control={
-            <NumberSetting
-              value={s.laserFadeMs / 1000}
-              min={0.1}
-              max={30}
-              step={0.1}
-              unit="seconds"
-              onCommit={(v) => void set({ laserFadeMs: Math.round(v * 1000) })}
-            />
-          }
-        />
-        <SettingsRow
-          title="Colour"
-          description="Pick one that stands out in your game."
-          control={
-            <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Laser colour">
-              {LASER_COLORS.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={s.laserColor === c.value}
-                  aria-label={c.label}
-                  title={c.label}
-                  onClick={() => void set({ laserColor: c.value })}
-                  className={cn(
-                    "flex size-7 items-center justify-center rounded-full border border-transparent transition-colors hover:border-input",
-                    s.laserColor === c.value && "border-ring",
-                  )}
-                >
-                  <span className="size-4 rounded-full" style={{ background: c.swatch }} />
-                </button>
-              ))}
-            </div>
-          }
-        />
-        <SettingsRow
-          title="Thickness"
-          control={
-            <div className="flex items-center gap-1" role="radiogroup" aria-label="Laser thickness">
-              {(["thin", "medium", "thick"] as const).map((w) => (
-                <Button
-                  key={w}
-                  size="sm"
-                  variant={s.laserWidth === w ? "secondary" : "ghost"}
-                  role="radio"
-                  aria-checked={s.laserWidth === w}
-                  onClick={() => void set({ laserWidth: w })}
-                >
-                  {w[0]!.toUpperCase() + w.slice(1)}
-                </Button>
-              ))}
-            </div>
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection title="Notes">
-        <SettingsRow
-          title="Speech without the laser"
-          description="Things you say while not pointing become their own notes, with a frame from that moment."
-          control={<Switch checked={s.includeUnpointed} onCheckedChange={(includeUnpointed) => void set({ includeUnpointed })} />}
-        />
-        <SettingsRow
-          title="Images per message"
-          description="Frames attached to one T3 message. T3 accepts up to 8."
-          control={
-            <NumberSetting value={s.maxFrames} min={1} max={8} step={1} unit="images" onCommit={(maxFrames) => void set({ maxFrames })} />
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection title="Recording">
-        <SettingsRow
-          title="Display to record"
-          description="Point on this display; strokes on other displays won't match the video."
-          control={
-            <SimpleSelect
-              items={overview.displays.map((d) => ({ value: String(d.index), label: d.label }))}
-              value={String(Math.min(s.captureOutput, Math.max(0, overview.displays.length - 1)))}
-              onChange={(v) => void set({ captureOutput: Number(v) })}
-            />
-          }
-        />
-        <SettingsRow
-          title="Frame rate"
-          description="Higher is smoother video and bigger files."
-          control={<NumberSetting value={s.framerate} min={5} max={60} step={5} unit="fps" onCommit={(framerate) => void set({ framerate })} />}
-        />
-        <SettingsRow
-          title="Keep recordings"
-          description="Older recordings are deleted when T3 Annotate starts. 0 keeps them forever."
-          control={<NumberSetting value={s.keepDays} min={0} max={3650} step={1} unit="days" onCommit={(keepDays) => void set({ keepDays })} />}
-        />
-      </SettingsSection>
-
-      <SettingsSection title="Overlay">
-        <SettingsRow
-          title="Pill at the top"
-          description={
-            s.pillAnchor
-              ? "You moved the pill by dragging it. Reset puts it back at the top or bottom."
-              : "Off: the recording pill and review card sit at the bottom of the screen. Drag them to move them anywhere."
-          }
-          control={
-            <div className="flex items-center gap-2">
-              {s.pillAnchor ? (
-                <Button size="xs" variant="outline" onClick={() => void set({ pillAnchor: null })}>
-                  Reset position
-                </Button>
-              ) : null}
-              <Switch
-                checked={s.pillPosition === "top"}
-                onCheckedChange={(on) => void set({ pillPosition: on ? "top" : "bottom" })}
-              />
-            </div>
-          }
-        />
-        <SettingsRow
-          title="Sound cues"
-          description="A short tone when recording starts and stops."
-          control={<Switch checked={s.soundCues} onCheckedChange={(soundCues) => void set({ soundCues })} />}
-        />
-      </SettingsSection>
-
-      <SettingsSection title="App">
-        <SettingsRow
-          title="Start with Windows"
-          description="Starts quietly in the tray when you sign in."
-          control={
-            <Switch
-              checked={overview.startWithWindows}
-              onCheckedChange={async (on) => api.setOverview((await window.t3annotate.invoke("home:setStartWithWindows", on)) as Overview)}
-            />
-          }
-        />
-        <SettingsRow
-          title="Logs"
-          description="What T3 Annotate did, for reporting a problem."
-          control={
-            <Button size="sm" variant="outline" onClick={() => window.t3annotate.send("home:openLogs")}>
-              <FolderOpenIcon /> Open log
-            </Button>
-          }
-        />
-        <SettingsRow
-          title="Recordings"
-          description={overview.recordingsDir}
-          control={
-            <Button size="sm" variant="outline" onClick={() => window.t3annotate.send("home:openPath", overview.recordingsDir)}>
-              <FolderOpenIcon /> Open
-            </Button>
-          }
-        />
-      </SettingsSection>
-    </div>
-  );
-}
-
-const LASER_COLORS: Array<{ value: Overview["settings"]["laserColor"]; label: string; swatch: string }> = [
-  { value: "red", label: "Red", swatch: "rgb(255 48 64)" },
-  { value: "yellow", label: "Yellow", swatch: "rgb(255 214 10)" },
-  { value: "green", label: "Green", swatch: "rgb(48 230 110)" },
-  { value: "cyan", label: "Cyan", swatch: "rgb(40 210 255)" },
-  { value: "magenta", label: "Magenta", swatch: "rgb(255 64 220)" },
-  { value: "white", label: "White", swatch: "rgb(235 235 245)" },
-];
-
-/** A typed number with T3's stepper buttons; saves when you leave the box or press Enter. */
-function NumberSetting({
-  value,
-  min,
-  max,
-  step,
-  unit,
-  onCommit,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  onCommit(value: number): void;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <NumberField
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        className="w-32"
-        onValueCommitted={(v) => {
-          if (v !== null && Number.isFinite(v) && v !== value) onCommit(Math.min(max, Math.max(min, v)));
-        }}
-      >
-        <NumberFieldGroup>
-          <NumberFieldDecrement aria-label={`Fewer ${unit}`} />
-          <NumberFieldInput className="text-center tabular-nums" aria-label={unit} />
-          <NumberFieldIncrement aria-label={`More ${unit}`} />
-        </NumberFieldGroup>
-      </NumberField>
-      <span className="w-14 text-xs text-muted-foreground">{unit}</span>
-    </div>
-  );
-}
-
-const KEY_NAMES: Record<string, string> = {
-  " ": "Space",
-  ArrowUp: "Up",
-  ArrowDown: "Down",
-  ArrowLeft: "Left",
-  ArrowRight: "Right",
-  Enter: "Enter",
-  Tab: "Tab",
-  Backspace: "Backspace",
-  Delete: "Delete",
-  Insert: "Insert",
-  Home: "Home",
-  End: "End",
-  PageUp: "PageUp",
-  PageDown: "PageDown",
-};
-
-/** Turns a keydown into an Electron accelerator, or null while only modifiers are held. */
-function toAccelerator(e: KeyboardEvent): string | null {
-  let key: string | null = null;
-  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
-  else if (/^Digit[0-9]$/.test(e.code)) key = e.code.slice(5);
-  else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(e.key)) key = e.key;
-  else key = KEY_NAMES[e.key] ?? null;
-  if (!key) return null;
-  const mods = [e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
-  if (mods.length === 0 && !key.startsWith("F")) return null;
-  return [...mods, key].join("+");
-}
-
-/** DOM mouse button numbers: 1 middle, 2 right, 3 back, 4 forward. Left (0) clicks the field. */
-const DOM_BUTTONS: Record<number, MouseButtonName> = { 1: "middle", 2: "right", 3: "x1", 4: "x2" };
-const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
-
-/**
- * Click, then press what you want: a key combination or mouse button for a shortcut, or any
- * single key or mouse button for the laser trigger. Esc cancels.
- */
-function BindingField({
-  kind,
-  value,
-  onShortcut,
-  onTrigger,
-  onClear,
-}: {
-  kind: "shortcut" | "trigger";
-  /** Shortcut accelerator ("Control+Alt+A", "Mouse:x2"), or the trigger as "Mouse:x1" / "key:F13". */
-  value: string;
-  onShortcut?: (accelerator: string) => void;
-  onTrigger?: (button: Overview["settings"]["laserButton"], key: { vk: number; label: string } | null) => void;
-  onClear?: () => void;
-}) {
-  const [recording, setRecording] = useState(false);
-
-  useEffect(() => {
-    if (!recording) return;
-    const done = () => setRecording(false);
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") return done();
-      if (kind === "shortcut") {
-        const accelerator = toAccelerator(e);
-        if (accelerator) {
-          done();
-          onShortcut?.(accelerator);
-        }
-      } else if (!MODIFIER_KEYS.has(e.key) || e.location !== 0) {
-        // keyCode is the Windows virtual-key code the low-level hook sees.
-        const label = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.code.replace(/^(Key|Digit)/, "") || e.key;
-        done();
-        onTrigger?.("key", { vk: e.keyCode, label });
-      }
-    };
-    const onMouse = (e: MouseEvent) => {
-      const button = DOM_BUTTONS[e.button];
-      if (!button) return; // left click: let it focus or blur as usual
-      e.preventDefault();
-      e.stopPropagation();
-      if (kind === "shortcut") {
-        if (button === "right") return; // right-click everywhere would be taken over
-        done();
-        onShortcut?.(`${MOUSE_PREFIX}${button}`);
-      } else {
-        done();
-        onTrigger?.(button, null);
-      }
-    };
-    const stop = (e: Event) => e.preventDefault();
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("mousedown", onMouse, true);
-    window.addEventListener("auxclick", stop, true);
-    window.addEventListener("contextmenu", stop, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("mousedown", onMouse, true);
-      window.removeEventListener("auxclick", stop, true);
-      window.removeEventListener("contextmenu", stop, true);
-    };
-  }, [recording, kind, onShortcut, onTrigger]);
-
-  const keys =
-    kind === "trigger"
-      ? [value.startsWith("key:") ? value.slice(4) || "a key" : (MOUSE_LABELS[value.slice(MOUSE_PREFIX.length) as MouseButtonName] ?? value)]
-      : shortcutKeys(value);
-
-  return (
-    <div className="flex items-center gap-1">
-      <Button
-        variant="outline"
-        className={cn("w-56 justify-center", recording && "border-ring ring-[3px] ring-ring/24")}
-        onClick={() => setRecording(true)}
-        onBlur={() => setRecording(false)}
-      >
-        {recording ? (
-          <span className="text-muted-foreground">
-            {kind === "shortcut" ? "Press keys or a mouse button…" : "Press a key or mouse button…"}
-          </span>
-        ) : keys.length ? (
-          <KbdGroup>
-            {keys.map((k) => (
-              <Kbd key={k} variant="outline">
-                {k}
-              </Kbd>
-            ))}
-          </KbdGroup>
-        ) : (
-          <span className="text-muted-foreground">Not set</span>
-        )}
-      </Button>
-      {onClear ? (
-        <Button size="icon-sm" variant="ghost-muted" aria-label="Clear shortcut" title="Clear" onClick={onClear}>
-          <XIcon />
-        </Button>
-      ) : null}
-    </div>
-  );
-}
-
-// ── Sound ───────────────────────────────────────────────────────────────────────────────
-
-export function SoundPage({ api, devices }: { api: HomeApi; devices: MicDevice[] }) {
-  const s = api.overview.settings;
-  const level = useMicLevel(s.micDeviceId, true);
-  const current = devices.find((d) => d.deviceId === (s.micDeviceId ?? "default"))?.label ?? s.micLabel ?? "";
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Sound" />
-      <SettingsSection title="Microphone">
-        <SettingsRow
-          title="Input device"
-          description="Default follows the Windows sound settings."
-          control={
-            <MicSelect
-              className="w-64"
-              devices={devices}
-              value={s.micDeviceId}
-              onChange={(d) => void api.update({ micDeviceId: d?.deviceId ?? null, micLabel: d?.label ?? null })}
-            />
-          }
-        />
-        <SettingsRow title="Input level" control={<LevelMeter level={level} />} />
-      </SettingsSection>
-      {/Remote Audio/i.test(current) ? (
-        <div className="flex items-start gap-2 rounded-lg bg-info/8 px-3 py-2 text-xs text-info-foreground dark:bg-info/16">
-          <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
-          You're on Remote Desktop, so the mic is the remote computer's ("Remote Audio"). Your real mic shows up when you're at
-          the PC.
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// ── Speech model ────────────────────────────────────────────────────────────────────────
-
-export function SpeechPage({ api }: { api: HomeApi }) {
-  const sp = api.overview.speech;
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Speech model" description="Transcription runs on this PC. Nothing you say leaves it." />
-      <SettingsSection title="Models">
-        <SettingsRow
-          title={sp.model}
-          description="NVIDIA Parakeet, with word timings so each laser stroke gets the words said while drawing it."
-          control={
-            sp.status === "ready" ? (
-              <span className="text-xs text-muted-foreground">Ready on {sp.backend?.startsWith("Vulkan") ? "GPU" : "CPU"}</span>
-            ) : sp.status === "missing" ? (
-              <span className="text-xs text-warning-foreground">Not downloaded (see Home)</span>
-            ) : sp.status === "loading" ? (
-              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Spinner size="xs" /> Loading
-              </span>
-            ) : (
-              <span className="text-xs text-destructive-foreground">Failed</span>
-            )
-          }
-        >
-          {sp.error ? <p className="text-xs break-words text-destructive-foreground">{sp.error}</p> : null}
-        </SettingsRow>
-        <SettingsRow
-          title="Silero voice detection"
-          description="Finds the parts with speech so long annotations transcribe in pieces."
-          control={<span className="text-xs text-muted-foreground">{sp.vad ? "On" : sp.status === "loading" ? "Loading" : "Off"}</span>}
-        />
-        <SettingsRow title="Backend" description="Vulkan on your graphics card, CPU as a fallback." control={<span className="font-mono text-xs text-muted-foreground">{sp.backend ?? "…"}</span>} />
-      </SettingsSection>
-    </div>
-  );
-}
-
-// ── T3 Code ─────────────────────────────────────────────────────────────────────────────
-
-export function T3Page({ api }: { api: HomeApi }) {
-  const { t3 } = api.overview;
-  const pairing = usePairingCode();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [address, setAddress] = useState("");
-  const run = async (key: string, channel: string, ...args: unknown[]) => {
-    setBusy(key);
-    setError(null);
-    try {
-      api.setOverview((await window.t3annotate.invoke(channel, ...args)) as Overview);
-      return true;
-    } catch (e) {
-      setError(cleanError(e));
-      return false;
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="T3 Code" />
-      <SettingsSection title="Devices">
-        {t3.servers.map((server) => (
-          <SettingsRow
-            key={server.mcpUrl}
-            title={server.label}
-            description={
-              <>
-                <span className="font-mono">{new URL(server.mcpUrl).host}</span>
-                {" · "}
-                {server.signedIn
-                  ? `Signed in${server.signedInAt ? ` ${fmtWhen(server.signedInAt).toLowerCase()}` : ""}; its threads show in the picker`
-                  : "Not signed in"}
-              </>
-            }
-            control={
-              <div className="flex items-center gap-1">
-                {server.signedIn ? (
-                  <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void run(server.mcpUrl, "home:signOut", server.mcpUrl)}>
-                    <LogOutIcon /> Sign out
-                  </Button>
-                ) : (
-                  <Button size="sm" disabled={busy !== null} onClick={() => void run(server.mcpUrl, "home:signIn", server.mcpUrl)}>
-                    {busy === server.mcpUrl ? <Spinner size="sm" /> : <LogInIcon />}
-                    {busy === server.mcpUrl ? "Waiting for browser…" : "Sign in"}
-                  </Button>
-                )}
-                {!server.local ? (
-                  <Button
-                    size="icon-sm"
-                    variant="ghost-destructive"
-                    aria-label={`Remove ${server.label}`}
-                    title="Remove this device"
-                    disabled={busy !== null}
-                    onClick={() => void run(server.mcpUrl, "home:removeT3Server", server.mcpUrl)}
-                  >
-                    <XIcon />
-                  </Button>
-                ) : null}
-              </div>
-            }
-          >
-            {pairing && busy === server.mcpUrl ? <PairingCode pairing={pairing} /> : null}
-          </SettingsRow>
-        ))}
-        <SettingsRow
-          title="Add a device"
-          description="Threads on another computer, through T3 Connect. In T3 Code there: Settings > Sharing & access > Use T3 Code in another app (MCP), then copy the URL."
-        >
-          <form
-            className="flex items-center gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (await run("add", "home:addT3Server", address)) setAddress("");
-            }}
-          >
-            <Input
-              size="sm"
-              aria-label="T3 Connect MCP URL"
-              placeholder="https://….t3coderelay.com/mcp"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              className="font-mono"
-            />
-            <Button size="sm" type="submit" disabled={!address.trim() || busy !== null}>
-              {busy === "add" ? <Spinner size="sm" /> : <PlusIcon />} Add
-            </Button>
-          </form>
-        </SettingsRow>
-        {error ? (
-          <div data-slot="settings-row" className="px-4 py-3 text-xs break-words text-destructive-foreground">
-            {error}
-          </div>
-        ) : null}
-      </SettingsSection>
-      <p className="px-4 text-xs text-muted-foreground">
-        When T3 asks, choose Full access: it refuses sends to full-access threads from a lower level. Through T3 Connect
-        you approve with your T3 Connect account.
-      </p>
     </div>
   );
 }

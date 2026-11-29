@@ -53,7 +53,7 @@ T3 Annotate updates itself: when a new version is out, the button in the bottom-
 | Finish | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> again |
 | Send | Pick a thread (or type a project name for a new thread), fix any words, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
 
-Everything above can be changed in **Configuration**. Words the transcriber gets wrong, like game or character names, can be fixed for good in **Vocabulary**.
+Everything above can be changed under **Settings** in the sidebar. Words the transcriber gets wrong, like game or character names, can be fixed for good in **Vocabulary**.
 
 ## Documentation
 
