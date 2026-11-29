@@ -1,0 +1,84 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import type { ThreadOption } from "../shared/types";
+import { settingsPath } from "./paths";
+
+/** Laser trigger: a mouse button (x1 = back side button) or a keyboard key. */
+export type LaserButton = "x1" | "x2" | "middle" | "right" | "key";
+
+export interface Settings {
+  /** Electron accelerator that starts and finishes an annotation. */
+  hotkey: string;
+  /** Electron accelerator that throws away the annotation being recorded; "" = none. */
+  cancelHotkey: string;
+  laserButton: LaserButton;
+  /** The keyboard key used when laserButton is "key". */
+  laserKey: { vk: number; label: string } | null;
+  /** "hold": draw while the trigger is held. "toggle": press once to start, again to stop. */
+  laserMode: "hold" | "toggle";
+  /** How long a laser stroke takes to fade after you let go. */
+  laserFadeMs: number;
+  laserColor: "red" | "yellow" | "green" | "cyan" | "magenta" | "white";
+  laserWidth: "thin" | "medium" | "thick";
+  /** Speech with no laser stroke becomes its own note. */
+  includeUnpointed: boolean;
+  pillPosition: "bottom" | "top";
+  /** Short tones when recording starts and stops. */
+  soundCues: boolean;
+  /** Recordings older than this are deleted at startup; 0 keeps them forever. */
+  keepDays: number;
+  framerate: number;
+  /** Most frames attached to one message; T3 accepts up to 8 attachments per send. */
+  maxFrames: number;
+  lastThreadId: string | null;
+  /** Threads from the last successful listing, shown when T3 can't be reached. */
+  threadCache: ThreadOption[];
+  /** ddagrab output index of the monitor to record (0 = first DXGI output, normally the main one). */
+  captureOutput: number;
+  /** Word fixes applied to transcripts, e.g. { "row blocks": "Roblox" }. */
+  replacements: Record<string, string>;
+  /** Microphone deviceId from the home window; null = Windows default. */
+  micDeviceId: string | null;
+  micLabel: string | null;
+}
+
+const DEFAULTS: Settings = {
+  hotkey: "Control+Alt+A",
+  cancelHotkey: "",
+  laserButton: "x1",
+  laserKey: null,
+  laserMode: "hold",
+  laserFadeMs: 1400,
+  laserColor: "red",
+  laserWidth: "medium",
+  includeUnpointed: true,
+  pillPosition: "bottom",
+  soundCues: false,
+  keepDays: 0,
+  framerate: 30,
+  maxFrames: 8,
+  lastThreadId: null,
+  threadCache: [],
+  captureOutput: 0,
+  replacements: { "row blocks": "Roblox", "roblocks": "Roblox", "t three": "T3" },
+  micDeviceId: null,
+  micLabel: null,
+};
+
+let cached: Settings | null = null;
+
+export function getSettings(): Settings {
+  if (cached) return cached;
+  try {
+    cached = { ...DEFAULTS, ...JSON.parse(readFileSync(settingsPath(), "utf8")) };
+  } catch {
+    cached = { ...DEFAULTS };
+    saveSettings({});
+  }
+  return cached!;
+}
+
+export function saveSettings(patch: Partial<Settings>): Settings {
+  cached = { ...(cached ?? DEFAULTS), ...patch };
+  writeFileSync(settingsPath(), JSON.stringify(cached, null, 2));
+  return cached;
+}

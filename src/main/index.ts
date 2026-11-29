@@ -1,0 +1,1225 @@
+// T3Annotate main process: tray, global hotkey, overlay + pill windows, and the walkthrough
+// state machine (record → transcribe → review → send).
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
+import { createServer } from "node:http";
+import { basename, join, normalize } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  net,
+  protocol,
+  screen,
+  session as electronSession,
+  shell,
+  Tray,
+  type Display,
+} from "electron";
+import type {
+  Annotation,
+  HomeSettings,
+  LaserPoint,
+  Overview,
+  MicStartRequest,
+  PillState,
+  ReviewSession,
+  SendRequest,
+  SendResult,
+  ThreadListResult,
+  ThreadOption,
+  TimedWord,
+} from "../shared/types";
+import { buildAnnotations, type GestureSpan } from "./annotate";
+import { createHomeWindow, listSessions, showHome } from "./home";
+import { appIcon, trayIcon } from "./icon";
+import { checkForUpdates, downloadUpdate, getUpdateState, installUpdate, startUpdater } from "./updater";
+import { installFileLog } from "./log";
+import { checkSetup, downloadModels, getSetupState, modelsPresent, watchSetup } from "./setup";
+import { LaserHook, type LaserHandlers } from "./laser";
+import { mouseShortcutButton, shortcutLabel, triggerLabel } from "../shared/labels";
+import { dataDir, sessionsDir } from "./paths";
+import { audioToPcm, brief, extractFrames, muxAudio, pcmStats, removeQuietly, transcriptMarkdown, writeJson } from "./pipeline";
+import { ScreenRecorder } from "./recorder";
+import { getSettings, saveSettings, type Settings } from "./settings";
+import { Speech } from "./speech";
+import { allowedIconPaths, hasSavedTokens, savedTokensAt, sendViaCli, T3, t3Origin, UnauthorizedError } from "./t3";
+
+const TEST = process.env.T3ANNOTATE_TEST === "1";
+const TEST_AUDIO = process.env.T3ANNOTATE_TEST_AUDIO;
+/** Screenshots/tests only: let screen capture see the pill. */
+const PILL_VISIBLE_TO_CAPTURE = process.env.T3ANNOTATE_PILL_CAPTURABLE === "1";
+
+if (!app.requestSingleInstanceLock()) app.exit(0);
+const logFile = installFileLog(join(app.getPath("userData"), "logs"));
+app.setAppUserModelId("dev.t3annotate");
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "t3annotate",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, bypassCSP: true },
+  },
+]);
+
+const speech = new Speech();
+const t3 = new T3();
+const laser = new LaserHook();
+/** Always-on hook for shortcuts bound to a mouse button (globalShortcut only takes keys). */
+const buttonWatcher = new LaserHook();
+
+let tray: Tray | null = null;
+let pill: BrowserWindow | null = null;
+let home: BrowserWindow | null = null;
+let speechStatus: Overview["speech"] = {
+  status: "loading",
+  backend: null,
+  error: null,
+  model: "Parakeet TDT 0.6B v3",
+  vad: false,
+};
+const overlays = new Map<number, BrowserWindow>();
+let pillState: PillState = { phase: "hidden" };
+
+// ── Windows ────────────────────────────────────────────────────────────────────────────
+
+function rendererUrl(view: string, extra: Record<string, string> = {}): { url?: string; file?: string; query: Record<string, string> } {
+  const query = { view, ...extra };
+  if (process.env.ELECTRON_RENDERER_URL) {
+    return { url: `${process.env.ELECTRON_RENDERER_URL}?${new URLSearchParams(query)}`, query };
+  }
+  return { file: join(import.meta.dirname, "../renderer/index.html"), query };
+}
+
+function load(win: BrowserWindow, view: string, extra?: Record<string, string>): void {
+  const target = rendererUrl(view, extra);
+  if (target.url) void win.loadURL(target.url);
+  else void win.loadFile(target.file!, { query: target.query });
+}
+
+const webPreferences = () => ({
+  preload: join(import.meta.dirname, "../preload/index.cjs"),
+  sandbox: true,
+  contextIsolation: true,
+  backgroundThrottling: false,
+});
+
+function createOverlay(display: Display): BrowserWindow {
+  const { x, y, width, height } = display.bounds;
+  const win = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    enableLargerThanScreen: true,
+    webPreferences: webPreferences(),
+  });
+  win.setIgnoreMouseEvents(true);
+  win.setAlwaysOnTop(true, "screen-saver");
+  win.setBounds(display.bounds);
+  load(win, "overlay", { display: String(display.id) });
+  return win;
+}
+
+function rebuildOverlays(): void {
+  for (const win of overlays.values()) win.destroy();
+  overlays.clear();
+  for (const display of screen.getAllDisplays()) overlays.set(display.id, createOverlay(display));
+}
+
+function showOverlays(show: boolean): void {
+  for (const [id, win] of overlays) {
+    if (win.isDestroyed()) continue;
+    if (show) {
+      const display = screen.getAllDisplays().find((d) => d.id === id);
+      if (display) win.setBounds(display.bounds);
+      const s = getSettings();
+      win.webContents.send("overlay:style", { fadeMs: s.laserFadeMs, color: s.laserColor, width: s.laserWidth });
+      win.showInactive();
+      win.setAlwaysOnTop(true, "screen-saver");
+    } else win.hide();
+  }
+}
+
+let pillSize = { width: 320, height: 64 };
+let pillDisplay: Display | null = null;
+
+function createPill(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: pillSize.width,
+    height: pillSize.height,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    title: "T3Annotate",
+    webPreferences: webPreferences(),
+  });
+  win.setAlwaysOnTop(true, "screen-saver", 1);
+  // Superwhisper-style: the pill is on screen for you, but kept out of the recording.
+  if (!PILL_VISIBLE_TO_CAPTURE) win.setContentProtection(true);
+  load(win, "pill");
+  win.on("close", (e) => {
+    if (!quitting) e.preventDefault();
+  });
+  return win;
+}
+
+function placePill(): void {
+  if (!pill || pill.isDestroyed()) return;
+  const display = pillDisplay ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const area = display.workArea;
+  const width = Math.min(pillSize.width, area.width - 16);
+  const height = Math.min(pillSize.height, area.height - 16);
+  pill.setBounds({
+    x: Math.round(area.x + (area.width - width) / 2),
+    // Top placement mirrors the bottom one; the card still grows from its anchored edge.
+    y: Math.round(getSettings().pillPosition === "top" ? area.y + 12 : area.y + area.height - height - 12),
+    width,
+    height,
+  });
+}
+
+function setPill(state: PillState): void {
+  pillState = state;
+  if (!pill || pill.isDestroyed()) return;
+  pill.webContents.send("pill:state", state);
+  if (state.phase === "hidden") {
+    pill.hide();
+    pill.setFocusable(false);
+    return;
+  }
+  const interactive = state.phase === "review" || state.phase === "error";
+  pill.setFocusable(interactive);
+  // Review turns this on and off as the mouse crosses the card (see pill:mouse).
+  if (state.phase !== "review") pill.setIgnoreMouseEvents(false);
+  placePill();
+  if (!pill.isVisible()) pill.showInactive();
+  pill.setAlwaysOnTop(true, "screen-saver", 1);
+  if (interactive && process.env.T3ANNOTATE_TEST_NO_FOCUS !== "1") {
+    pill.focus();
+    pill.moveTop();
+  }
+  updateTray();
+}
+
+// ── Walkthrough session ────────────────────────────────────────────────────────────────
+
+interface Stroke {
+  displayId: number;
+  points: LaserPoint[];
+  app: string | null;
+}
+
+interface Live {
+  id: string;
+  dir: string;
+  startedAt: number;
+  recorder: ScreenRecorder;
+  strokes: Stroke[];
+  current: Stroke | null;
+  micStartedAt: number | null;
+  micError: string | null;
+  audio: WriteStream;
+  audioBytes: number;
+  micStopped: Promise<void>;
+  resolveMicStopped: () => void;
+  micStartedWait: Promise<void>;
+  resolveMicStarted: () => void;
+  hintTimer?: NodeJS.Timeout;
+}
+
+interface Finished {
+  id: string;
+  dir: string;
+  app: string | null;
+  durationMs: number;
+  videoPath: string;
+  muxed: Promise<string>;
+  annotations: Annotation[];
+}
+
+let live: Live | null = null;
+/** The running session's laser callbacks; tests feed synthetic points through them too. */
+let laserHandlers: LaserHandlers | null = null;
+let finished: Finished | null = null;
+let busy = false;
+
+const stamp = () => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+};
+
+async function toggle(): Promise<void> {
+  if (busy) return;
+  if (live) return stopWalkthrough();
+  if (pillState.phase === "review" || pillState.phase === "error") {
+    pill?.focus();
+    return;
+  }
+  return startWalkthrough();
+}
+
+async function startWalkthrough(): Promise<void> {
+  const setup = getSetupState();
+  if (setup.models !== "ready" || setup.ffmpeg === "missing") {
+    // Missing speech model or ffmpeg: the home window shows how to fix it.
+    openHome();
+    return;
+  }
+  busy = true;
+  try {
+    const settings = getSettings();
+    const id = stamp();
+    const dir = join(sessionsDir(), id);
+    mkdirSync(dir, { recursive: true });
+    finished = null;
+    pillDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    let resolveMicStopped!: () => void;
+    let resolveMicStarted!: () => void;
+    const session: Live = {
+      id,
+      dir,
+      startedAt: Date.now(),
+      recorder: new ScreenRecorder(),
+      strokes: [],
+      current: null,
+      micStartedAt: null,
+      micError: null,
+      audio: createWriteStream(join(dir, "audio.webm")),
+      audioBytes: 0,
+      micStopped: new Promise((r) => (resolveMicStopped = r)),
+      resolveMicStopped: () => resolveMicStopped(),
+      micStartedWait: new Promise((r) => (resolveMicStarted = r)),
+      resolveMicStarted: () => resolveMicStarted(),
+    };
+    live = session;
+    showOverlays(true);
+    pillSize = { width: 340, height: 64 };
+    if (settings.soundCues) pill?.webContents.send("pill:cue", "start");
+    setPill({
+      phase: "recording",
+      startedAt: session.startedAt,
+      laserHint: laserHint(settings),
+      finishKeys: settings.hotkey,
+    });
+
+    session.recorder.start(join(dir, "screen.mp4"), { outputIdx: settings.captureOutput, framerate: settings.framerate });
+    const mic: MicStartRequest = TEST_AUDIO ? { testAudioUrl: fileUrl(TEST_AUDIO) } : { deviceId: settings.micDeviceId };
+    pill?.webContents.send("mic:start", mic);
+
+    laserHandlers = {
+        onDown: (point, appName) => {
+          if (live !== session) return;
+          const display = screen.getDisplayNearestPoint(point);
+          session.current = { displayId: display.id, points: [point], app: appName };
+          sendLaser(display, "down", point);
+        },
+        onMove: (point) => {
+          const stroke = session.current;
+          if (live !== session || !stroke) return;
+          stroke.points.push(point);
+          const display = screen.getAllDisplays().find((d) => d.id === stroke.displayId);
+          if (display) sendLaser(display, "move", point);
+        },
+        onUp: (point) => {
+          const stroke = session.current;
+          if (live !== session || !stroke) return;
+          stroke.points.push(point);
+          session.current = null;
+          session.strokes.push(stroke);
+          const display = screen.getAllDisplays().find((d) => d.id === stroke.displayId);
+          if (display) sendLaser(display, "up", point);
+          maybeHintLockedCursor(session, stroke);
+        },
+      };
+    await laser
+      .start(
+        {
+          trigger: settings.laserButton === "key" && !settings.laserKey ? "x1" : settings.laserButton,
+          vk: settings.laserKey?.vk,
+          mode: settings.laserMode,
+        },
+        laserHandlers,
+      )
+      .catch((error) => {
+        console.error(error);
+        if (live === session) setRecordingHint(session, "Laser unavailable: the mouse hook did not start.");
+      });
+
+    // NVENC can be missing (other GPUs, some RDP setups); fall back to software x264.
+    setTimeout(() => {
+      if (live === session && session.recorder.failedEarly) {
+        console.error("[ffmpeg] nvenc failed, retrying with libx264\n", session.recorder.stderr.slice(-800));
+        session.recorder = new ScreenRecorder();
+        session.recorder.start(join(dir, "screen.mp4"), {
+          outputIdx: settings.captureOutput,
+          framerate: settings.framerate,
+          encoder: "libx264",
+        });
+      }
+    }, 1500);
+  } finally {
+    busy = false;
+  }
+}
+
+function sendLaser(display: Display, type: "down" | "move" | "up", point: LaserPoint): void {
+  const win = overlays.get(display.id);
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send("laser", { type, x: point.x - display.bounds.x, y: point.y - display.bounds.y, t: point.t });
+}
+
+function setRecordingHint(session: Live, hint: string, ms = 6000): void {
+  if (pillState.phase !== "recording" || live !== session) return;
+  setPill({ ...pillState, hint });
+  clearTimeout(session.hintTimer);
+  session.hintTimer = setTimeout(() => {
+    if (pillState.phase === "recording" && live === session) setPill({ ...pillState, hint: undefined });
+  }, ms);
+}
+
+/** Roblox first person / shift-lock pins the cursor, so a held laser can't move. */
+function maybeHintLockedCursor(session: Live, stroke: Stroke): void {
+  const first = stroke.points[0]!;
+  const last = stroke.points.at(-1)!;
+  if (last.t - first.t < 700) return;
+  const xs = stroke.points.map((p) => p.x);
+  const ys = stroke.points.map((p) => p.y);
+  const spread = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  if (spread < 12) {
+    setRecordingHint(session, "Cursor is locked. Leave shift-lock or first person to point.");
+  }
+}
+
+/** What the recording pill says about pointing, e.g. "Hold side button to point". */
+function laserHint(s: Settings): string {
+  const name = triggerLabel(s);
+  return s.laserMode === "toggle" ? `Press ${name} to point, again to stop` : `Hold ${name} to point`;
+}
+
+/** Throws away the annotation being recorded (cancel shortcut). */
+async function cancelWalkthrough(): Promise<void> {
+  const session = live;
+  if (!session || busy) return;
+  live = null;
+  lastAudio = session;
+  clearTimeout(session.hintTimer);
+  laser.stop();
+  pill?.webContents.send("mic:stop");
+  await Promise.race([session.micStopped, new Promise((r) => setTimeout(r, 3000))]);
+  lastAudio = null;
+  session.recorder.kill();
+  await new Promise<void>((r) => session.audio.end(r));
+  showOverlays(false);
+  setPill({ phase: "hidden" });
+  if (getSettings().soundCues) pill?.webContents.send("pill:cue", "stop");
+  setTimeout(() => rmSync(session.dir, { recursive: true, force: true }), 1000);
+}
+
+/** Deletes recordings older than the keep setting. */
+function cleanOldRecordings(): void {
+  const days = getSettings().keepDays;
+  if (!days) return;
+  const cutoff = Date.now() - days * 86_400_000;
+  for (const s of listSessions()) {
+    if (s.startedAt && s.startedAt < cutoff) rmSync(s.dir, { recursive: true, force: true });
+  }
+}
+
+async function stopWalkthrough(): Promise<void> {
+  const session = live;
+  if (!session) return;
+  busy = true;
+  live = null;
+  lastAudio = session;
+  clearTimeout(session.hintTimer);
+  if (session.current) session.strokes.push(session.current);
+  session.current = null;
+  laser.stop();
+  if (getSettings().soundCues) pill?.webContents.send("pill:cue", "stop");
+  pillSize = { width: 340, height: 64 };
+  setPill({ phase: "transcribing", detail: "Finishing recording…" });
+  const t0 = Date.now();
+  const step = (name: string) => console.log(`[stop] ${name} +${Date.now() - t0} ms`);
+  try {
+    pill?.webContents.send("mic:stop");
+    const micTimeout = new Promise<void>((r) => setTimeout(r, 5000));
+    const [video] = await Promise.all([session.recorder.stop(), Promise.race([session.micStopped, micTimeout])]);
+    step("recording + mic stopped");
+    if (lastAudio === session) lastAudio = null;
+    await new Promise<void>((r) => session.audio.end(r));
+    setTimeout(() => showOverlays(false), getSettings().laserFadeMs + 200);
+
+    const settings = getSettings();
+    const appName = mostCommon(session.strokes.map((s) => s.app)) ?? laser.startApp;
+    let warning: string | undefined;
+    let words: TimedWord[] = [];
+    const audioPath = join(session.dir, "audio.webm");
+    const micAt = session.micStartedAt;
+    if (session.micError || session.audioBytes === 0 || micAt === null) {
+      warning = `No microphone audio was recorded${session.micError ? `: ${session.micError}` : "."}`;
+    } else {
+      setPill({ phase: "transcribing", detail: "Transcribing…" });
+      const pcmPath = join(session.dir, "audio.pcm");
+      await audioToPcm(audioPath, pcmPath);
+      step("audio decoded");
+      const stats = pcmStats(readFileSync(pcmPath));
+      if (stats.peak < 0.01) warning = "The microphone was silent. Check the input device in Windows sound settings.";
+      const raw = await speech.transcribe(pcmPath);
+      step(`transcribed ${raw.length} words`);
+      removeQuietly(pcmPath);
+      const offset = micAt - video.startedAt;
+      words = raw.map((w) => ({ text: w.text, startMs: Math.round(w.startMs + offset), endMs: Math.round(w.endMs + offset) }));
+    }
+
+    const gestures: GestureSpan[] = session.strokes
+      .filter((s) => s.points.length > 0)
+      .map((s) => {
+        const display = screen.getAllDisplays().find((d) => d.id === s.displayId) ?? screen.getPrimaryDisplay();
+        const b = display.bounds;
+        const cx = s.points.reduce((a, p) => a + p.x, 0) / s.points.length;
+        const cy = s.points.reduce((a, p) => a + p.y, 0) / s.points.length;
+        return {
+          startMs: s.points[0]!.t - video.startedAt,
+          endMs: s.points.at(-1)!.t - video.startedAt,
+          cx: (cx - b.x) / b.width,
+          cy: (cy - b.y) / b.height,
+        };
+      });
+
+    setPill({ phase: "transcribing", detail: "Grabbing frames…" });
+    const built = buildAnnotations(words, gestures, {
+      durationMs: video.durationMs,
+      maxFrames: settings.maxFrames,
+      replacements: settings.replacements,
+    });
+    const annotations = settings.includeUnpointed ? built : built.filter((n) => n.laser);
+    await extractFrames(video.path, session.dir, annotations);
+    step("frames extracted");
+
+    writeJson(join(session.dir, "laser.json"), {
+      videoStartedAt: video.startedAt,
+      displays: screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor })),
+      strokes: session.strokes,
+    });
+    writeJson(join(session.dir, "words.json"), { audioStartedAt: micAt, videoStartedAt: video.startedAt, words });
+    const transcript = transcriptMarkdown(words, settings.replacements);
+    writeFileSync(join(session.dir, "transcript.md"), transcript);
+    writeJson(join(session.dir, "session.json"), {
+      id: session.id,
+      app: appName,
+      startedAt: session.startedAt,
+      video,
+      micStartedAt: micAt,
+      annotations,
+    });
+
+    const sessionMp4 = join(session.dir, "session.mp4");
+    const muxed =
+      micAt !== null && session.audioBytes > 0
+        ? muxAudio(video.path, audioPath, sessionMp4, micAt - video.startedAt)
+            .then(() => {
+              removeQuietly(video.path);
+              return sessionMp4;
+            })
+            .catch((error) => {
+              console.error("[mux]", error);
+              return video.path;
+            })
+        : Promise.resolve(video.path);
+
+    finished = {
+      id: session.id,
+      dir: session.dir,
+      app: appName,
+      durationMs: video.durationMs,
+      videoPath: sessionMp4,
+      muxed,
+      annotations,
+    };
+    const review: ReviewSession = {
+      id: session.id,
+      dir: session.dir,
+      durationMs: video.durationMs,
+      app: appName,
+      annotations,
+      empty: annotations.length === 0,
+      warning,
+    };
+    pillSize = { width: 640, height: 520 };
+    setPill({ phase: "review", session: review });
+    notifyHome();
+  } catch (error) {
+    console.error(error);
+    pillSize = { width: 420, height: 160 };
+    setPill({ phase: "error", message: error instanceof Error ? error.message : String(error) });
+  } finally {
+    busy = false;
+  }
+}
+
+function mostCommon<T>(values: Array<T | null | undefined>): T | null {
+  const counts = new Map<T, number>();
+  for (const v of values) if (v != null) counts.set(v, (counts.get(v) ?? 0) + 1);
+  let best: T | null = null;
+  let n = 0;
+  for (const [v, c] of counts) if (c > n) [best, n] = [v, c];
+  return best;
+}
+
+// ── T3 ─────────────────────────────────────────────────────────────────────────────────
+
+async function listThreads(): Promise<ThreadListResult> {
+  const settings = getSettings();
+  if (!hasSavedTokens()) {
+    return { threads: settings.threadCache, via: "cli", signedIn: false, lastThreadId: settings.lastThreadId };
+  }
+  try {
+    const threads = await t3.listThreads();
+    saveSettings({ threadCache: threads });
+    return { threads, via: "mcp", signedIn: true, lastThreadId: settings.lastThreadId };
+  } catch (error) {
+    return {
+      threads: settings.threadCache,
+      via: "cli",
+      signedIn: !(error instanceof UnauthorizedError),
+      lastThreadId: settings.lastThreadId,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+interface Deliverable {
+  id: string;
+  dir: string;
+  app: string | null;
+  durationMs: number;
+  videoPath: string;
+  title: string | null;
+}
+
+/** Sends a walkthrough's notes (frames as images when signed in) to a T3 thread. */
+async function deliver(
+  session: Deliverable,
+  target: { threadId: string; threadTitle: string },
+  notes: Annotation[],
+): Promise<SendResult> {
+  const settings = getSettings();
+  const framesDir = join(session.dir, "frames");
+  const withFrames = notes.filter((n) => n.frame && existsSync(join(framesDir, n.frame)));
+  const attached = withFrames.slice(0, Math.min(8, settings.maxFrames));
+  const base = {
+    title: session.title,
+    durationMs: session.durationMs,
+    app: session.app,
+    notes,
+    videoPath: session.videoPath,
+    transcriptPath: join(session.dir, "transcript.md"),
+    framesDir,
+  };
+  saveSettings({ lastThreadId: target.threadId });
+
+  if (hasSavedTokens()) {
+    const message = brief({ ...base, attached, inlinePaths: false });
+    try {
+      await t3.sendWithImages(
+        target.threadId,
+        message,
+        attached.map((n, i) => ({ path: join(framesDir, n.frame!), name: `annotation-${session.id}-${i + 1}.jpg` })),
+      );
+      writeFileSync(join(session.dir, "brief.md"), message);
+      markSent(session.dir, target, notes, "mcp", session.title);
+      return { ok: true, via: "mcp", images: attached.length };
+    } catch (error) {
+      if (!(error instanceof UnauthorizedError)) return { ok: false, error: errorText(error) };
+      // Expired sign-in: fall through to the text-only CLI.
+    }
+  }
+  const message = brief({ ...base, attached: [], inlinePaths: true });
+  try {
+    await sendViaCli(target.threadId, message);
+    writeFileSync(join(session.dir, "brief.md"), message);
+    markSent(session.dir, target, notes, "cli", session.title);
+    return { ok: true, via: "cli", images: 0 };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
+async function send(request: SendRequest): Promise<SendResult> {
+  const session = finished;
+  if (!session || session.id !== request.sessionId) return { ok: false, error: "This annotation is no longer open." };
+  const videoPath = await session.muxed;
+  return deliver({ ...session, videoPath, title: request.title }, request, request.annotations);
+}
+
+/** Sends an earlier walkthrough again, from History, with the notes as they were last sent. */
+async function resend(dir: string, target: { threadId: string; threadTitle: string }): Promise<SendResult> {
+  if (!normalize(dir).startsWith(normalize(sessionsDir()))) return { ok: false, error: "Not a T3Annotate recording." };
+  let meta: {
+    id?: string;
+    title?: string | null;
+    app?: string | null;
+    video?: { durationMs?: number };
+    annotations?: Annotation[];
+  };
+  try {
+    meta = JSON.parse(readFileSync(join(dir, "session.json"), "utf8"));
+  } catch {
+    return { ok: false, error: "This annotation's files are missing." };
+  }
+  const videoPath = ["session.mp4", "screen.mp4"].map((f) => join(dir, f)).find((f) => existsSync(f)) ?? join(dir, "session.mp4");
+  return deliver(
+    {
+      id: meta.id ?? basename(dir),
+      dir,
+      app: meta.app ?? null,
+      durationMs: meta.video?.durationMs ?? 0,
+      videoPath,
+      title: meta.title ?? null,
+    },
+    target,
+    meta.annotations ?? [],
+  );
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Remembers every thread a walkthrough went to, for History. */
+function markSent(
+  dir: string,
+  target: { threadId: string; threadTitle: string },
+  notes: Annotation[],
+  via: "mcp" | "cli",
+  title: string | null,
+): void {
+  try {
+    const path = join(dir, "session.json");
+    const meta = JSON.parse(readFileSync(path, "utf8"));
+    const sent = { threadId: target.threadId, title: target.threadTitle, via, at: Date.now() };
+    meta.sends = [...(meta.sends ?? (meta.sentTo ? [meta.sentTo] : [])), sent];
+    meta.sentTo = sent;
+    meta.annotations = notes;
+    if (title) meta.title = title;
+    writeFileSync(path, JSON.stringify(meta, null, 2));
+  } catch (error) {
+    console.error("[send] could not update session.json", error);
+  }
+  notifyHome();
+}
+
+// ── Home window ────────────────────────────────────────────────────────────────────────
+
+function homeSettings(s: Settings): HomeSettings {
+  return {
+    hotkey: s.hotkey,
+    cancelHotkey: s.cancelHotkey,
+    laserButton: s.laserButton,
+    laserKey: s.laserKey,
+    laserMode: s.laserMode,
+    laserFadeMs: s.laserFadeMs,
+    laserColor: s.laserColor,
+    laserWidth: s.laserWidth,
+    includeUnpointed: s.includeUnpointed,
+    pillPosition: s.pillPosition,
+    soundCues: s.soundCues,
+    keepDays: s.keepDays,
+    framerate: s.framerate,
+    maxFrames: s.maxFrames,
+    captureOutput: s.captureOutput,
+    replacements: s.replacements,
+    micDeviceId: s.micDeviceId,
+    micLabel: s.micLabel,
+  };
+}
+
+function overview(): Overview {
+  const sessions = listSessions();
+  const sent = sessions.filter((x) => x.sentTo);
+  return {
+    version: app.getVersion(),
+    stats: {
+      walkthroughs: sessions.length,
+      notesSent: sent.reduce((n, x) => n + x.notes, 0),
+      words: sessions.reduce((n, x) => n + x.words, 0),
+      minutes: Math.round(sessions.reduce((n, x) => n + x.durationMs, 0) / 60_000),
+    },
+    sessions,
+    settings: homeSettings(getSettings()),
+    t3: { signedIn: hasSavedTokens(), origin: t3Origin(), signedInAt: savedTokensAt() },
+    speech: speechStatus,
+    displays: screen.getAllDisplays().map((d, index) => ({
+      index,
+      label: `Display ${index + 1} · ${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}${
+        d.id === screen.getPrimaryDisplay().id ? " (main)" : ""
+      }`,
+    })),
+    startWithWindows: app.getLoginItemSettings(loginItem()).openAtLogin,
+    recordingsDir: sessionsDir(),
+  };
+}
+
+function notifyHome(): void {
+  if (home && !home.isDestroyed() && home.isVisible()) home.webContents.send("home:changed");
+}
+
+function openHome(): void {
+  if (!home || home.isDestroyed()) {
+    home = createHomeWindow({
+      preload: join(import.meta.dirname, "../preload/index.cjs"),
+      icon: appIcon(),
+      load: (win) => load(win, "home"),
+      isQuitting: () => quitting,
+    });
+    home.once("ready-to-show", () => showHome(home!));
+    return;
+  }
+  showHome(home);
+  notifyHome();
+}
+
+const registered: Record<"start" | "cancel", string | null> = { start: null, cancel: null };
+
+/**
+ * Swaps one global shortcut ("start" starts/finishes, "cancel" throws the recording away).
+ * Throws and keeps the old one if the new one is taken. An empty accelerator turns it off.
+ */
+function applyHotkey(next: string, which: "start" | "cancel" = "start"): void {
+  if (next === registered[which]) return;
+  const other = registered[which === "start" ? "cancel" : "start"];
+  if (next && next === other) throw new Error("That shortcut is already used by the other T3Annotate shortcut.");
+  const action = which === "start" ? () => void toggle() : () => void cancelWalkthrough();
+  const nextButton = mouseShortcutButton(next);
+  const s = getSettings();
+  if (nextButton && s.laserButton === nextButton) {
+    throw new Error(`${shortcutLabel(next)} is the laser trigger. Pick another button or change the laser trigger.`);
+  }
+  const previous = registered[which];
+  if (previous && !mouseShortcutButton(previous)) globalShortcut.unregister(previous);
+  if (!next) {
+    registered[which] = null;
+    void restartButtonWatcher();
+    return;
+  }
+  if (nextButton) {
+    registered[which] = next;
+    void restartButtonWatcher();
+    return;
+  }
+  let ok = false;
+  try {
+    ok = globalShortcut.register(next, action);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    if (previous && !mouseShortcutButton(previous)) globalShortcut.register(previous, action);
+    throw new Error(`${next.replace("Control", "Ctrl")} is taken by another app or is not a valid shortcut.`);
+  }
+  registered[which] = next;
+  void restartButtonWatcher();
+}
+
+/** Runs the mouse-button shortcut hook only while some shortcut uses a mouse button. */
+async function restartButtonWatcher(): Promise<void> {
+  const start = mouseShortcutButton(registered.start ?? "");
+  const cancel = mouseShortcutButton(registered.cancel ?? "");
+  buttonWatcher.stop();
+  const watch = [start, cancel].filter((b): b is NonNullable<typeof b> => b !== null);
+  if (watch.length === 0) return;
+  await buttonWatcher
+    .start(
+      { trigger: "none", mode: "hold", watch },
+      {
+        onDown() {},
+        onMove() {},
+        onUp() {},
+        onPress(button) {
+          if (button === start) void toggle();
+          else if (button === cancel) void cancelWalkthrough();
+        },
+      },
+    )
+    .catch((error) => console.error("[shortcuts] mouse shortcut hook failed", error));
+}
+
+const insideData = (path: string) => normalize(path).startsWith(normalize(dataDir()));
+
+// ── IPC ────────────────────────────────────────────────────────────────────────────────
+
+function fileUrl(path: string): string {
+  return `t3annotate://file/${encodeURIComponent(path)}`;
+}
+
+function wireIpc(): void {
+  ipcMain.on("pill:resize", (_e, width: number, height: number) => {
+    const w = Math.ceil(width);
+    const h = Math.ceil(height);
+    if (w === pillSize.width && h === pillSize.height) return;
+    pillSize = { width: w, height: h };
+    placePill();
+  });
+  ipcMain.handle("pill:getState", () => pillState);
+  ipcMain.on("pill:mouse", (_e, overCard: boolean) => {
+    if (!pill || pill.isDestroyed()) return;
+    if (overCard) pill.setIgnoreMouseEvents(false);
+    else pill.setIgnoreMouseEvents(true, { forward: true });
+  });
+  ipcMain.on("mic:started", (_e, t: number) => {
+    if (!live) return;
+    live.micStartedAt = t;
+    live.resolveMicStarted();
+  });
+  ipcMain.on("mic:chunk", (_e, chunk: ArrayBuffer) => {
+    const target = live ?? lastAudio;
+    if (!target) return;
+    const buf = Buffer.from(chunk);
+    target.audioBytes += buf.length;
+    target.audio.write(buf);
+  });
+  ipcMain.on("mic:stopped", () => (lastAudio ?? live)?.resolveMicStopped());
+  ipcMain.on("mic:error", (_e, message: string) => {
+    const target = live ?? lastAudio;
+    if (target) target.micError = message;
+    target?.resolveMicStarted();
+    if (live) setRecordingHint(live, `Microphone: ${message}`, 8000);
+  });
+  ipcMain.handle("threads:list", () => listThreads());
+  ipcMain.handle("t3:signIn", async () => {
+    await t3.signIn();
+    updateTray();
+    notifyHome();
+    return listThreads();
+  });
+  ipcMain.handle("session:send", (_e, request: SendRequest) => send(request));
+  ipcMain.on("session:sent", (_e, thread: ThreadOption, images: number) => {
+    pillSize = { width: 360, height: 64 };
+    setPill({ phase: "sent", thread, images });
+    setTimeout(() => {
+      if (pillState.phase === "sent") setPill({ phase: "hidden" });
+    }, 2600);
+  });
+  ipcMain.on("session:discard", (_e, deleteFiles: boolean) => {
+    const dir = finished?.dir;
+    finished = null;
+    setPill({ phase: "hidden" });
+    setTimeout(notifyHome, 700);
+    if (deleteFiles && dir && normalize(dir).startsWith(normalize(sessionsDir()))) {
+      setTimeout(() => rmSync(dir, { recursive: true, force: true }), 500);
+    }
+  });
+  ipcMain.handle("home:overview", () => overview());
+  ipcMain.handle("update:get", () => getUpdateState());
+  ipcMain.handle("setup:get", () => getSetupState());
+  ipcMain.handle("setup:recheck", () => checkSetup());
+  ipcMain.handle("setup:downloadModels", async () => {
+    await downloadModels();
+    loadSpeech();
+    return getSetupState();
+  });
+  ipcMain.on("home:openLogs", () => void shell.openPath(logFile));
+  ipcMain.handle("update:check", () => checkForUpdates());
+  ipcMain.handle("update:download", () => downloadUpdate());
+  ipcMain.on("update:install", () => {
+    quitting = true;
+    installUpdate();
+  });
+  ipcMain.handle("home:updateSettings", (_e, patch: Partial<HomeSettings>) => {
+    const laserButton = patch.laserButton;
+    if (laserButton && laserButton !== "key") {
+      for (const which of ["start", "cancel"] as const) {
+        if (mouseShortcutButton(registered[which] ?? "") === laserButton) {
+          throw new Error("That mouse button is already a shortcut. Pick another laser trigger or change the shortcut.");
+        }
+      }
+    }
+    if (patch.hotkey) applyHotkey(patch.hotkey, "start");
+    if (patch.cancelHotkey !== undefined) applyHotkey(patch.cancelHotkey, "cancel");
+    saveSettings(patch);
+    updateTray();
+    return overview();
+  });
+  ipcMain.handle("home:setStartWithWindows", (_e, on: boolean) => {
+    app.setLoginItemSettings({ ...loginItem(), openAtLogin: on });
+    updateTray();
+    return overview();
+  });
+  ipcMain.handle("home:signIn", async () => {
+    await t3.signIn();
+    updateTray();
+    void listThreads(); // refresh the thread cache for the review card
+    return overview();
+  });
+  ipcMain.handle("home:signOut", () => {
+    t3.signOut();
+    updateTray();
+    return overview();
+  });
+  ipcMain.on("home:startWalkthrough", () => {
+    home?.hide();
+    setTimeout(() => void toggle(), 250);
+  });
+  ipcMain.on("home:openPath", (_e, path: string) => {
+    if (insideData(path)) void shell.openPath(path);
+  });
+  ipcMain.handle("home:resend", (_e, dir: string, threadId: string, threadTitle: string) =>
+    resend(dir, { threadId, threadTitle }),
+  );
+  ipcMain.handle("home:deleteSession", (_e, dir: string) => {
+    if (normalize(dir).startsWith(normalize(sessionsDir())) && normalize(dir) !== normalize(sessionsDir())) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    return overview();
+  });
+  ipcMain.on("session:openFolder", (_e, dir: string) => {
+    if (normalize(dir).startsWith(normalize(sessionsDir()))) void shell.openPath(dir);
+  });
+}
+
+// The recorder flushes its last chunk after "mic:stop", when `live` is already cleared.
+let lastAudio: Live | null = null;
+
+// ── Tray ───────────────────────────────────────────────────────────────────────────────
+
+const hotkeyLabel = () => shortcutLabel(getSettings().hotkey);
+/** Runs from the repo with the bundled electron.exe, so the login item passes the app path. */
+const loginItem = () => ({ path: process.execPath, args: [app.getAppPath(), "--hidden"] });
+
+function updateTray(): void {
+  if (!tray) return;
+  const recording = pillState.phase === "recording";
+  tray.setImage(trayIcon(recording));
+  const hotkey = hotkeyLabel();
+  tray.setToolTip(recording ? "T3Annotate: recording" : `T3Annotate: ${hotkey} to start an annotation`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open T3Annotate", click: openHome },
+      { label: recording ? `Finish annotation (${hotkey})` : `Start annotation (${hotkey})`, click: () => void toggle() },
+      { type: "separator" },
+      {
+        label: hasSavedTokens() ? "Signed in to T3 · sign in again" : "Sign in to T3…",
+        click: () =>
+          void t3.signIn().then(
+            () => {
+              updateTray();
+              notifyHome();
+            },
+            (e) => console.error(e),
+          ),
+      },
+      { label: "Open recordings folder", click: () => void shell.openPath(sessionsDir()) },
+      {
+        label: "Start with Windows",
+        type: "checkbox",
+        checked: app.getLoginItemSettings(loginItem()).openAtLogin,
+        click: (item) => {
+          app.setLoginItemSettings({ ...loginItem(), openAtLogin: item.checked });
+          updateTray();
+        },
+      },
+      { label: "Open settings file", click: () => void shell.openPath(join(dataDir(), "settings.json")) },
+      { type: "separator" },
+      { label: "Quit T3Annotate", click: () => app.quit() },
+    ]),
+  );
+}
+
+// ── Test control (T3ANNOTATE_TEST=1 only, loopback) ─────────────────────────────────────────
+
+function startTestControl(): void {
+  const port = Number(process.env.T3ANNOTATE_TEST_PORT ?? 47290);
+  createServer(async (req, res) => {
+    const body = await new Promise<string>((r) => {
+      let s = "";
+      req.on("data", (d) => (s += d));
+      req.on("end", () => r(s));
+    });
+    const json = body ? JSON.parse(body) : {};
+    const reply = (value: unknown) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(value ?? null));
+    };
+    try {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/toggle") {
+        await toggle();
+        return reply({ phase: pillState.phase });
+      }
+      if (url.pathname === "/state") {
+        return reply({
+          phase: pillState.phase,
+          state: pillState,
+          live: live && { dir: live.dir, micStartedAt: live.micStartedAt, strokes: live.strokes.length },
+          speech: speech.backend,
+          signedIn: hasSavedTokens(),
+        });
+      }
+      if (url.pathname === "/capture") {
+        const view = json.view ?? "pill";
+        const win =
+          view === "pill" ? pill : view === "home" ? home : overlays.get(Number(json.display) || screen.getPrimaryDisplay().id);
+        const image = await win!.webContents.capturePage();
+        const out = json.out ?? join(dataDir(), `capture-${view}.png`);
+        writeFileSync(out, image.toPNG());
+        return reply({ out, size: image.getSize() });
+      }
+      if (url.pathname === "/eval") {
+        const win =
+          json.view === "overlay" ? overlays.get(screen.getPrimaryDisplay().id) : json.view === "home" ? home : pill;
+        return reply(await win!.webContents.executeJavaScript(json.js));
+      }
+      if (url.pathname === "/laser") {
+        // Synthetic laser input in global DIPs, without touching the real cursor.
+        const point = { x: Number(json.x), y: Number(json.y), t: Date.now() };
+        if (json.type === "down") laserHandlers?.onDown(point, json.app ?? null);
+        else if (json.type === "move") laserHandlers?.onMove(point);
+        else if (json.type === "up") laserHandlers?.onUp(point);
+        return reply({ ok: !!laserHandlers });
+      }
+      if (url.pathname === "/signIn") {
+        // Starts sign-in in the background; the reply carries T3's authorize URL.
+        void t3.signIn().then(
+          () => console.log("[t3] signed in"),
+          (e) => console.error("[t3] sign-in failed", e),
+        );
+        for (let i = 0; i < 50 && !t3.lastAuthUrl; i++) await new Promise((r) => setTimeout(r, 100));
+        return reply({ authUrl: t3.lastAuthUrl });
+      }
+      if (url.pathname === "/home") {
+        openHome();
+        if (json.width && home) home.setSize(json.width, json.height);
+        return reply({ ok: true });
+      }
+      if (url.pathname === "/displays") {
+        return reply(screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor })));
+      }
+      res.writeHead(404).end();
+    } catch (error) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: errorText(error) }));
+    }
+  }).listen(port, "127.0.0.1");
+}
+
+// ── Startup ────────────────────────────────────────────────────────────────────────────
+
+let quitting = false;
+
+app.on("second-instance", () => openHome());
+// No window opens other windows or navigates away from T3Annotate's own pages.
+app.on("web-contents-created", (_e, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-navigate", (event, url) => {
+    const dev = process.env.ELECTRON_RENDERER_URL;
+    if (!(dev && url.startsWith(dev)) && !url.startsWith("file:")) event.preventDefault();
+  });
+});
+app.on("window-all-closed", () => {
+  // Tray app: stay running.
+});
+app.on("before-quit", () => {
+  quitting = true;
+  live?.recorder.kill();
+  laser.stop();
+  buttonWatcher.stop();
+  speech.dispose();
+});
+
+void app.whenReady().then(() => {
+  protocol.handle("t3annotate", async (request) => {
+    const url = new URL(request.url);
+    const path = normalize(decodeURIComponent(url.pathname.replace(/^\//, "")));
+    const allowed =
+      path.startsWith(normalize(dataDir())) ||
+      (TEST_AUDIO && path === normalize(TEST_AUDIO)) ||
+      allowedIconPaths.has(path);
+    if (url.host !== "file" || !allowed) return new Response("Forbidden", { status: 403 });
+    const res = await net.fetch(pathToFileURL(path).toString());
+    const headers = new Headers(res.headers);
+    headers.set("access-control-allow-origin", "*");
+    return new Response(res.body, { status: res.status, headers });
+  });
+  electronSession.defaultSession.setPermissionRequestHandler((_wc, permission, callback) =>
+    callback(permission === "media"),
+  );
+  electronSession.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === "media");
+
+  wireIpc();
+  // Project icons from the last thread listing may be shown before T3 answers again.
+  for (const t of getSettings().threadCache) if (t.projectFavicon) allowedIconPaths.add(normalize(t.projectFavicon));
+
+  pill = createPill();
+  rebuildOverlays();
+  screen.on("display-added", () => !live && rebuildOverlays());
+  screen.on("display-removed", () => !live && rebuildOverlays());
+  screen.on("display-metrics-changed", () => !live && rebuildOverlays());
+
+  tray = new Tray(trayIcon(false));
+  tray.on("click", openHome);
+  updateTray();
+
+  const hotkey = getSettings().hotkey;
+  try {
+    applyHotkey(getSettings().cancelHotkey, "cancel");
+  } catch (error) {
+    console.error(errorText(error));
+  }
+  try {
+    applyHotkey(hotkey);
+  } catch (error) {
+    console.error(errorText(error));
+    tray.displayBalloon?.({ title: "T3Annotate", content: `${errorText(error)} Pick another one in T3Annotate > Configuration.` });
+  }
+
+  if (modelsPresent()) loadSpeech();
+  else speechStatus = { ...speechStatus, status: "missing" };
+  watchSetup((setup) => {
+    if (home && !home.isDestroyed()) home.webContents.send("setup:state", setup);
+  });
+  void checkSetup();
+
+  startUpdater((state) => {
+    if (home && !home.isDestroyed()) home.webContents.send("update:state", state);
+  });
+  cleanOldRecordings();
+  setInterval(cleanOldRecordings, 6 * 3_600_000);
+  if (TEST) startTestControl();
+  // Opening the launcher shows the home window; Start with Windows starts quietly in the tray.
+  if (!process.argv.includes("--hidden") && !TEST) openHome();
+  console.log(`[t3annotate] ready. ${hotkey} starts an annotation. Data: ${dataDir()}`);
+});
+
+function loadSpeech(): void {
+  speechStatus = { ...speechStatus, status: "loading", error: null };
+  notifyHome();
+  speech
+    .load()
+    .then((info) => {
+      speechStatus = { ...speechStatus, status: "ready", backend: info.backend, vad: info.vad };
+      console.log(`[speech] Parakeet ready on ${info.backend} (vad: ${info.vad})`);
+      notifyHome();
+    })
+    .catch((error) => {
+      speechStatus = { ...speechStatus, status: "error", error: errorText(error) };
+      console.error("[speech] load failed", error);
+      notifyHome();
+    });
+}

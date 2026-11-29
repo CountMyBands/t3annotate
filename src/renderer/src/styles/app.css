@@ -1,0 +1,71 @@
+/* T3Annotate's stylesheet: T3 Code's whole index.css, plus overlay tweaks.
+   T3 sizes controls for desktop at sm (>=640px); T3Annotate's windows are small but always
+   desktop, so the sm breakpoint starts at 0 and controls get T3's desktop sizes. */
+@import "./t3.css";
+
+@theme {
+  --breakpoint-sm: 0rem;
+  /* The laser red: T3Annotate's one signature colour (overlay trail, recording dot, laser notes). */
+  --color-laser: oklch(0.65 0.23 22);
+  --ease-t3annotate: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* The windows are transparent overlays: the desktop (or game) shows through
+   everywhere except the pill/card itself. */
+html:not([data-view="home"]),
+html:not([data-view="home"]) body,
+html:not([data-view="home"]) #root {
+  background: transparent !important;
+}
+
+html,
+body,
+#root {
+  min-height: 0;
+  height: 100%;
+  padding: 0 !important;
+}
+
+html[data-view="overlay"] body {
+  cursor: none;
+}
+
+html[data-view="pill"] body {
+  user-select: none;
+}
+
+html[data-view="pill"] textarea {
+  user-select: text;
+}
+
+@keyframes t3annotate-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.t3annotate-rec-dot {
+  animation: t3annotate-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes t3annotate-expand {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.t3annotate-enter {
+  animation: t3annotate-expand 220ms var(--ease-t3annotate);
+  transform-origin: bottom center;
+}

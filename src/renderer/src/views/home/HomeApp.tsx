@@ -1,0 +1,167 @@
+// The home window: Superwhisper's layout (sidebar, top bar with the mic, stats, get started,
+// recent items) built from T3 Code's tokens and components.
+import {
+  BookTextIcon,
+  CpuIcon,
+  HistoryIcon,
+  HouseIcon,
+  PanelLeftIcon,
+  PlugIcon,
+  SlidersHorizontalIcon,
+  Volume2Icon,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Button } from "~/components/ui/button";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import { Spinner } from "~/components/ui/spinner";
+import { cn } from "~/lib/utils";
+import type { HomeSettings, Overview } from "../../../../shared/types";
+import { MicSelect, useMicDevices } from "./mic";
+import { ConfigurationPage, HistoryPage, HomePage, SoundPage, SpeechPage, T3Page, VocabularyPage } from "./pages";
+import logoUrl from "~/assets/logo.svg";
+import { SidebarItem } from "./parts";
+import { UpdateButton } from "./UpdateButton";
+
+export type Page = "home" | "history" | "vocabulary" | "configuration" | "sound" | "speech" | "t3";
+
+export interface HomeApi {
+  overview: Overview;
+  go(page: Page): void;
+  update(patch: Partial<HomeSettings>): Promise<string | null>;
+  setOverview(next: Overview): void;
+}
+
+const NAV: Array<Array<{ page: Page; label: string; icon: React.ReactNode }>> = [
+  [
+    { page: "home", label: "Home", icon: <HouseIcon /> },
+    { page: "history", label: "History", icon: <HistoryIcon /> },
+  ],
+  [{ page: "vocabulary", label: "Vocabulary", icon: <BookTextIcon /> }],
+  [
+    { page: "configuration", label: "Configuration", icon: <SlidersHorizontalIcon /> },
+    { page: "sound", label: "Sound", icon: <Volume2Icon /> },
+    { page: "speech", label: "Speech model", icon: <CpuIcon /> },
+  ],
+  [{ page: "t3", label: "T3 Code", icon: <PlugIcon /> }],
+];
+
+export function HomeApp() {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [page, setPage] = useState<Page>("home");
+  const [sidebar, setSidebar] = useState(() => {
+    try {
+      return localStorage.getItem("t3annotate:sidebar") !== "closed";
+    } catch {
+      return true;
+    }
+  });
+  const devices = useMicDevices();
+
+  const refresh = useCallback(() => {
+    void window.t3annotate.invoke("home:overview").then((o) => setOverview(o as Overview));
+  }, []);
+  useEffect(() => {
+    refresh();
+    const off = window.t3annotate.on("home:changed", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      off();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [refresh]);
+
+  const toggleSidebar = () => {
+    setSidebar((open) => {
+      try {
+        localStorage.setItem("t3annotate:sidebar", open ? "closed" : "open");
+      } catch {
+        // per-window convenience only
+      }
+      return !open;
+    });
+  };
+
+  const update = useCallback(async (patch: Partial<HomeSettings>) => {
+    try {
+      setOverview((await window.t3annotate.invoke("home:updateSettings", patch)) as Overview);
+      return null;
+    } catch (error) {
+      return String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+    }
+  }, []);
+
+  if (!overview) {
+    return (
+      <div className="flex h-full items-center justify-center bg-background">
+        <Spinner size="lg" tone="muted" />
+      </div>
+    );
+  }
+
+  const api: HomeApi = { overview, go: setPage, update, setOverview };
+
+  return (
+    <div className="flex h-full bg-background text-foreground">
+      {sidebar ? (
+        <aside className="flex w-52 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+          {/* Drag strip level with the top bar. */}
+          <div className="h-10 shrink-0 [-webkit-app-region:drag]" />
+          <nav className="flex flex-1 flex-col gap-4 px-2">
+            {NAV.map((group, i) => (
+              <div key={i} className="flex flex-col gap-0.5">
+                {group.map((item) => (
+                  <SidebarItem key={item.page} active={page === item.page} icon={item.icon} onClick={() => setPage(item.page)}>
+                    {item.label}
+                  </SidebarItem>
+                ))}
+              </div>
+            ))}
+          </nav>
+          <div className="p-2">
+            <div className="flex h-10 items-center gap-2 ps-[var(--sidebar-row-content-inset)]">
+              <img src={logoUrl} alt="" className="size-5 shrink-0" draggable={false} />
+              <span className="font-medium text-sm">T3Annotate</span>
+              <span className="flex-1 font-mono text-xs text-muted-foreground">{overview.version}</span>
+              <UpdateButton />
+            </div>
+          </div>
+        </aside>
+      ) : null}
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        {/* Top bar: draggable, with Windows' caption buttons drawn over its right end. */}
+        <header className="flex h-10 shrink-0 items-center gap-1 ps-2 pe-[148px] [-webkit-app-region:drag]">
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            className="[-webkit-app-region:no-drag]"
+            aria-label={sidebar ? "Hide sidebar" : "Show sidebar"}
+            onClick={toggleSidebar}
+          >
+            <PanelLeftIcon />
+          </Button>
+          <div className="min-w-0 [-webkit-app-region:no-drag]">
+            <MicSelect
+              variant="ghost"
+              devices={devices}
+              value={overview.settings.micDeviceId}
+              onChange={(d) => void update({ micDeviceId: d?.deviceId ?? null, micLabel: d?.label ?? null })}
+              className="max-w-80"
+            />
+          </div>
+        </header>
+        <ScrollArea className="min-h-0 flex-1" scrollFade>
+          <div className={cn("mx-auto w-full max-w-3xl px-6 pt-2 pb-8")}>
+            {page === "home" && <HomePage api={api} />}
+            {page === "history" && <HistoryPage api={api} />}
+            {page === "vocabulary" && <VocabularyPage api={api} />}
+            {page === "configuration" && <ConfigurationPage api={api} />}
+            {page === "sound" && <SoundPage api={api} devices={devices} />}
+            {page === "speech" && <SpeechPage api={api} />}
+            {page === "t3" && <T3Page api={api} />}
+          </div>
+        </ScrollArea>
+      </main>
+    </div>
+  );
+}

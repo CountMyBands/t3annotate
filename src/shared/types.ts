@@ -1,0 +1,200 @@
+// Types shared by the main process and the renderer views.
+
+/** A laser point in global DIP coordinates, stamped with Date.now(). */
+export interface LaserPoint {
+  x: number;
+  y: number;
+  t: number;
+}
+
+/** What the overlay of one display draws: a point relative to that display's top-left. */
+export interface OverlayStyle {
+  fadeMs: number;
+  color: string;
+  width: "thin" | "medium" | "thick";
+}
+
+export interface OverlayLaserEvent {
+  type: "down" | "move" | "up";
+  x: number;
+  y: number;
+  t: number;
+}
+
+export interface TimedWord {
+  text: string;
+  /** Milliseconds from the start of the video. */
+  startMs: number;
+  endMs: number;
+}
+
+export interface Annotation {
+  id: string;
+  /** Milliseconds from the start of the video. */
+  startMs: number;
+  endMs: number;
+  text: string;
+  /** True when this note came from a laser gesture, false for speech with no pointing. */
+  laser: boolean;
+  /** Rough place on screen, e.g. "top-left". Laser notes only. */
+  where?: string;
+  /** Centre of the laser stroke as a fraction of the screen, for zoomed thumbnails. */
+  focus?: { x: number; y: number };
+  /** Video time of the attached frame. */
+  frameMs: number;
+  /** File name under the session's frames/ folder, once extracted. */
+  frame?: string;
+}
+
+export interface ReviewSession {
+  id: string;
+  dir: string;
+  durationMs: number;
+  app: string | null;
+  annotations: Annotation[];
+  /** True when nothing was said and nothing was pointed at. */
+  empty: boolean;
+  /** Warning to show above the list, e.g. the mic was silent. */
+  warning?: string;
+}
+
+/** The icon a project has in T3 Code (Settings > project > icon). */
+export type ProjectIconSpec =
+  | { kind: "lucide"; name: string; color: string }
+  | { kind: "monogram"; text: string; color: string }
+  | { kind: "emoji"; emoji: string };
+
+export interface ThreadOption {
+  id: string;
+  title: string;
+  projectId: string;
+  projectTitle: string;
+  projectIcon?: ProjectIconSpec | null;
+  /** The project's favicon file on this PC, found the way T3 finds it. */
+  projectFavicon?: string | null;
+  pinned: boolean;
+  updatedAt: string;
+  status?: string;
+}
+
+export interface ThreadListResult {
+  threads: ThreadOption[];
+  /** "mcp" when signed in to T3 (real image attachments), "cli" when using the text-only fallback. */
+  via: "mcp" | "cli";
+  signedIn: boolean;
+  lastThreadId: string | null;
+  error?: string;
+}
+
+export type PillState =
+  | { phase: "hidden" }
+  | { phase: "recording"; startedAt: number; hint?: string; laserHint: string; finishKeys: string }
+  | { phase: "transcribing"; detail: string }
+  | { phase: "review"; session: ReviewSession }
+  | { phase: "sent"; thread: ThreadOption; images: number }
+  | { phase: "error"; message: string };
+
+export interface SendRequest {
+  sessionId: string;
+  threadId: string;
+  threadTitle: string;
+  /** The name typed over "New annotation", if any. */
+  title: string | null;
+  annotations: Annotation[];
+}
+
+export interface SendResult {
+  ok: boolean;
+  via?: "mcp" | "cli";
+  images?: number;
+  error?: string;
+}
+
+export interface MicStartRequest {
+  /** When set, this audio file is recorded instead of the microphone (tests only). */
+  testAudioUrl?: string;
+  /** Chosen input device; the Windows default when null or no longer plugged in. */
+  deviceId?: string | null;
+}
+
+// ── Home window ──────────────────────────────────────────────────────────────────────────
+
+export interface SessionSummary {
+  id: string;
+  /** Name given in the review card, if any. */
+  title: string | null;
+  dir: string;
+  startedAt: number;
+  durationMs: number;
+  app: string | null;
+  notes: number;
+  words: number;
+  /** First transcript line, for previews. */
+  preview: string;
+  /** frames/01.jpg when there is one. */
+  thumb: string | null;
+  focus: { x: number; y: number } | null;
+  video: string | null;
+  sentTo: { threadId: string; title: string; via: "mcp" | "cli"; at: number } | null;
+  /** Every thread this walkthrough went to, oldest first. */
+  sends: Array<{ threadId: string; title: string; via: "mcp" | "cli"; at: number }>;
+}
+
+export interface HomeSettings {
+  hotkey: string;
+  cancelHotkey: string;
+  laserButton: "x1" | "x2" | "middle" | "right" | "key";
+  laserKey: { vk: number; label: string } | null;
+  laserMode: "hold" | "toggle";
+  laserFadeMs: number;
+  laserColor: "red" | "yellow" | "green" | "cyan" | "magenta" | "white";
+  laserWidth: "thin" | "medium" | "thick";
+  includeUnpointed: boolean;
+  pillPosition: "bottom" | "top";
+  soundCues: boolean;
+  keepDays: number;
+  framerate: number;
+  maxFrames: number;
+  captureOutput: number;
+  replacements: Record<string, string>;
+  micDeviceId: string | null;
+  micLabel: string | null;
+}
+
+export interface Overview {
+  version: string;
+  stats: { walkthroughs: number; notesSent: number; words: number; minutes: number };
+  sessions: SessionSummary[];
+  settings: HomeSettings;
+  t3: { signedIn: boolean; origin: string; signedInAt: number | null };
+  speech: {
+    status: "missing" | "loading" | "ready" | "error";
+    backend: string | null;
+    error: string | null;
+    model: string;
+    vad: boolean;
+  };
+  displays: Array<{ index: number; label: string }>;
+  startWithWindows: boolean;
+  recordingsDir: string;
+}
+
+export interface UpdateState {
+  status: "disabled" | "idle" | "checking" | "available" | "downloading" | "downloaded" | "error";
+  currentVersion: string;
+  /** The new version, when one is available or downloaded. */
+  version?: string;
+  percent?: number;
+  notes?: string;
+  error?: string;
+  checkedAt?: number;
+}
+
+/** First-run requirements shown in the home window. */
+export interface SetupState {
+  models: "checking" | "missing" | "downloading" | "ready";
+  /** 0..1 while the speech models download. */
+  modelProgress?: number;
+  modelError?: string;
+  ffmpeg: "checking" | "missing" | "ready";
+}
