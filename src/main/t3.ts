@@ -19,21 +19,42 @@ import type { ProjectIconSpec, ThreadOption } from "../shared/types";
 import { authPath, t3Home } from "./paths";
 
 interface StoredAuth {
-  origin?: string;
   redirectUrl?: string;
   client?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
   savedAt?: number;
+  /** The server's environment label (T3 Settings > name), for the thread picker. */
+  label?: string;
 }
 
-const readAuth = (): StoredAuth => {
+/** Sign-ins, one per T3 server origin (this PC's, and each device reached through T3 Connect). */
+interface AuthFile {
+  servers: Record<string, StoredAuth>;
+}
+
+function readAuthFile(): AuthFile {
   try {
-    return JSON.parse(readFileSync(authPath(), "utf8"));
+    const raw = JSON.parse(readFileSync(authPath(), "utf8"));
+    if (raw && typeof raw.servers === "object") return raw as AuthFile;
+    // Earlier versions kept a single sign-in with its origin alongside.
+    if (raw && typeof raw.origin === "string") {
+      const { origin, ...rest } = raw;
+      return { servers: { [origin]: rest } };
+    }
   } catch {
-    return {};
+    // no file yet
   }
-};
-const writeAuth = (auth: StoredAuth) => writeFileSync(authPath(), JSON.stringify(auth, null, 2));
+  return { servers: {} };
+}
+
+const readAuth = (origin: string): StoredAuth => readAuthFile().servers[origin] ?? {};
+
+function writeAuth(origin: string, auth: StoredAuth | null): void {
+  const file = readAuthFile();
+  if (auth) file.servers[origin] = auth;
+  else delete file.servers[origin];
+  writeFileSync(authPath(), JSON.stringify(file, null, 2));
+}
 
 // T3's own favicon search order (apps/server/src/project/ProjectFaviconResolver.ts), minus .icns,
 // which a browser can't draw, and minus icons declared inside HTML files.
@@ -76,7 +97,41 @@ function resolveProjectFavicon(workspaceRoot: string | undefined, faviconPath: s
   return found;
 }
 
-export function t3Origin(): string {
+/** MCP URL of the T3 server on this PC, from T3's server-runtime.json. */
+export const localMcpUrl = (): string => `${localT3Origin()}/mcp`;
+
+/** True when T3 Code's server has run on this PC (it publishes its address there). */
+export const localT3Present = (): boolean => existsSync(join(t3Home(), "userdata", "server-runtime.json"));
+
+/**
+ * Checks that a URL is a T3 Code MCP endpoint (it publishes T3's OAuth metadata) and returns it
+ * normalized. Throws a readable error otherwise.
+ */
+export async function checkT3ServerUrl(input: string): Promise<string> {
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    throw new Error("That isn't a URL. Copy it from T3 Code: Settings > Sharing & access > Use T3 Code in another app (MCP).");
+  }
+  if (url.protocol !== "https:" && url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
+    throw new Error("Use the https URL T3 Code shows for MCP.");
+  }
+  if (url.pathname === "/" || url.pathname === "") url.pathname = "/mcp";
+  const metadata = `${url.origin}/.well-known/oauth-protected-resource${url.pathname}`;
+  let ok = false;
+  try {
+    const res = await fetch(metadata, { signal: AbortSignal.timeout(10_000) });
+    const json = res.ok ? ((await res.json()) as { resource?: string; resource_name?: string }) : null;
+    ok = !!json && json.resource === `${url.origin}${url.pathname}`;
+  } catch {
+    ok = false;
+  }
+  if (!ok) throw new Error("No T3 Code server answered at that URL. Check the URL, and that the other device is on.");
+  return `${url.origin}${url.pathname}`;
+}
+
+function localT3Origin(): string {
   try {
     const runtime = JSON.parse(readFileSync(join(t3Home(), "userdata", "server-runtime.json"), "utf8"));
     if (typeof runtime.origin === "string") return runtime.origin;
@@ -108,19 +163,17 @@ class Provider implements OAuthClientProvider {
     };
   }
   clientInformation() {
-    const auth = readAuth();
-    if (auth.origin !== this.origin || auth.redirectUrl !== this.redirect) return undefined;
-    return auth.client;
+    const auth = readAuth(this.origin);
+    return auth.redirectUrl === this.redirect ? auth.client : undefined;
   }
   saveClientInformation(client: OAuthClientInformationMixed) {
-    writeAuth({ ...readAuth(), origin: this.origin, redirectUrl: this.redirect, client });
+    writeAuth(this.origin, { ...readAuth(this.origin), redirectUrl: this.redirect, client });
   }
   tokens() {
-    const auth = readAuth();
-    return auth.origin === this.origin ? auth.tokens : undefined;
+    return readAuth(this.origin).tokens;
   }
   saveTokens(tokens: OAuthTokens) {
-    writeAuth({ ...readAuth(), origin: this.origin, tokens, savedAt: Date.now() });
+    writeAuth(this.origin, { ...readAuth(this.origin), tokens, savedAt: Date.now() });
   }
   redirectToAuthorization(url: URL) {
     this.onRedirect(url);
@@ -132,31 +185,44 @@ class Provider implements OAuthClientProvider {
     return this.verifier;
   }
   invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery") {
-    const auth = readAuth();
+    const auth = readAuth(this.origin);
     if (scope === "all" || scope === "tokens") delete auth.tokens;
     if (scope === "all" || scope === "client") delete auth.client;
-    writeAuth(auth);
+    writeAuth(this.origin, auth);
   }
 }
 
-/** When the saved sign-in was made, for the home window. */
-export function savedTokensAt(): number | null {
-  const auth = readAuth();
-  return auth.origin === t3Origin() && auth.tokens ? (auth.savedAt ?? null) : null;
-}
-
-/** Tokens saved for this T3 server (they last 30 days and cannot be refreshed). */
-export function hasSavedTokens(): boolean {
-  const auth = readAuth();
-  return auth.origin === t3Origin() && !!auth.tokens?.access_token;
-}
-
+/** One T3 Code server: this PC's, or another device's through T3 Connect. */
 export class T3 {
   private client: Client | null = null;
   lastAuthUrl: string | null = null;
   private signingIn: Promise<void> | null = null;
-
   private connecting: Promise<Client> | null = null;
+  readonly origin: string;
+
+  constructor(readonly mcpUrl: string) {
+    this.origin = new URL(mcpUrl).origin;
+  }
+
+  /** The T3 server on this PC (sign-in can use a code from the local t3 CLI). */
+  get isLocal(): boolean {
+    return this.origin === localT3Origin();
+  }
+
+  /** Tokens saved for this server (they last 30 days and cannot be refreshed). */
+  get signedIn(): boolean {
+    return !!readAuth(this.origin).tokens?.access_token;
+  }
+
+  get signedInAt(): number | null {
+    const auth = readAuth(this.origin);
+    return auth.tokens ? (auth.savedAt ?? null) : null;
+  }
+
+  /** The environment's name in T3, saved after the first listing. */
+  get label(): string | null {
+    return readAuth(this.origin).label ?? null;
+  }
 
   /** Connects with saved tokens. Throws UnauthorizedError when a sign-in is needed. */
   connect(): Promise<Client> {
@@ -170,13 +236,13 @@ export class T3 {
 
   private async openClient(): Promise<Client> {
     if (this.client) return this.client;
-    const origin = t3Origin();
-    if (!hasSavedTokens()) throw new UnauthorizedError("Not signed in to T3.");
-    const redirect = readAuth().redirectUrl ?? "http://127.0.0.1:0/callback";
+    const origin = this.origin;
+    if (!this.signedIn) throw new UnauthorizedError("Not signed in to T3.");
+    const redirect = readAuth(origin).redirectUrl ?? "http://127.0.0.1:0/callback";
     const provider = new Provider(origin, redirect, () => {
       // A redirect here means the saved tokens were rejected; sign-in is a separate, explicit step.
     });
-    const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { authProvider: provider });
+    const transport = new StreamableHTTPClientTransport(new URL(this.mcpUrl), { authProvider: provider });
     const client = new Client({ name: "T3 Annotate", version: "0.1.0" });
     try {
       await client.connect(transport);
@@ -208,9 +274,10 @@ export class T3 {
   }
 
   private async runSignIn(onCode?: (code: PairingCode | null) => void): Promise<void> {
-    const origin = t3Origin();
-    // Make the code up front, so it's on the clipboard before the approval page opens.
-    const pairing = await createPairingCode();
+    const origin = this.origin;
+    // Make the code up front, so it's on the clipboard before the approval page opens. Only for this
+    // PC's server: through T3 Connect you approve with your T3 Connect account instead.
+    const pairing = this.isLocal ? await createPairingCode() : null;
     onCode?.(pairing);
     const state = randomBytes(16).toString("hex");
     let resolveCode!: (code: string) => void;
@@ -238,7 +305,7 @@ export class T3 {
       else rejectCode(new Error(`T3 sign-in failed: ${error ?? "state mismatch"}`));
     });
     // Reuse the registered port when it is free, so the client registration stays valid.
-    const saved = readAuth().redirectUrl;
+    const saved = readAuth(origin).redirectUrl;
     const savedPort = saved ? Number(new URL(saved).port) : 0;
     await new Promise<void>((resolve) => {
       server.once("error", () => server.listen(0, "127.0.0.1", resolve));
@@ -257,7 +324,7 @@ export class T3 {
       });
       provider.state = () => state;
       provider.invalidateCredentials("tokens");
-      const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { authProvider: provider });
+      const transport = new StreamableHTTPClientTransport(new URL(this.mcpUrl), { authProvider: provider });
       const client = new Client({ name: "T3 Annotate", version: "0.1.0" });
       try {
         await client.connect(transport);
@@ -277,10 +344,16 @@ export class T3 {
     }
   }
 
+  /** Drops the connection (the server changed); the next call reconnects to the new one. */
+  disconnect(): void {
+    void this.client?.close();
+    this.client = null;
+  }
+
   signOut(): void {
     void this.client?.close();
     this.client = null;
-    writeAuth({});
+    writeAuth(this.origin, null);
   }
 
   private async call<T>(name: string, args: Record<string, unknown>): Promise<T> {
@@ -291,7 +364,7 @@ export class T3 {
     } catch (error) {
       if (/401|unauthori[sz]ed/i.test(String(error))) {
         this.client = null;
-        new Provider(t3Origin(), "", () => {}).invalidateCredentials("tokens");
+        new Provider(this.origin, "", () => {}).invalidateCredentials("tokens");
         throw new UnauthorizedError("T3 sign-in expired.");
       }
       throw error;
@@ -308,6 +381,13 @@ export class T3 {
   }
 
   async listThreads(): Promise<ThreadOption[]> {
+    // The environment's own name ("Settings > name" in T3), to tell devices apart in the picker.
+    try {
+      const env: { label?: string } = await this.call("t3_environment_read", {});
+      if (env?.label && env.label !== this.label) writeAuth(this.origin, { ...readAuth(this.origin), label: env.label });
+    } catch {
+      // older servers: keep the address as the name
+    }
     const projects: Array<{
       id: string;
       title: string;
@@ -359,6 +439,7 @@ export class T3 {
           pinned: !!t.pinned,
           updatedAt: t.updatedAt,
           status: t.status,
+          serverUrl: this.mcpUrl,
         });
       }
       cursor = page.nextCursor ?? undefined;
@@ -377,7 +458,7 @@ export class T3 {
         "t3_attachment_prepare_upload",
         { upload },
       );
-      const url = prepared.uploadUrl ?? new URL(prepared.relativeUrl ?? "", t3Origin()).toString();
+      const url = prepared.uploadUrl ?? new URL(prepared.relativeUrl ?? "", this.origin).toString();
       const res = await fetch(url, { method: "POST", body: bytes, headers: { "content-type": "image/jpeg" } });
       if (!res.ok) throw new Error(`Uploading ${image.name} failed: ${res.status} ${await res.text()}`);
       attachments.push({ ...upload, id: prepared.attachmentId });

@@ -80,6 +80,7 @@ export function ReviewCard({ session }: { session: ReviewSession }) {
       threadId: thread.id,
       title: title.trim() && title.trim() !== DEFAULT_TITLE ? title.trim() : null,
       threadTitle: thread.title,
+      serverUrl: thread.serverUrl,
       annotations: notes,
     })) as SendResult;
     setSending(false);

@@ -38,10 +38,17 @@ export function ThreadCombobox({
 }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+  // With threads from more than one device, each shows which device it's on.
+  const multiDevice = useMemo(() => new Set(threads.map((t) => t.serverUrl ?? "")).size > 1, [threads]);
   const filtered = useMemo(
     () =>
       needle
-        ? threads.filter((t) => t.title.toLowerCase().includes(needle) || t.projectTitle.toLowerCase().includes(needle))
+        ? threads.filter(
+            (t) =>
+              t.title.toLowerCase().includes(needle) ||
+              t.projectTitle.toLowerCase().includes(needle) ||
+              (t.serverLabel ?? "").toLowerCase().includes(needle),
+          )
         : threads,
     [threads, needle],
   );
@@ -67,7 +74,7 @@ export function ThreadCombobox({
       <ComboboxPopup side={side} align={align} className={cn("!bg-popover", popupClassName)}>
         <ComboboxSearchInput
           aria-label="Search threads"
-          placeholder="Search threads and projects"
+          placeholder={multiDevice ? "Search threads, projects and devices" : "Search threads and projects"}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -78,7 +85,10 @@ export function ThreadCombobox({
               <ProjectIcon thread={t} />
               <span className={cn("min-w-0 flex-1 truncate", t.id === value?.id && "font-medium")}>{t.title}</span>
               {t.pinned ? <PinIcon className="size-3" /> : null}
-              <span className="max-w-40 shrink-0 truncate text-xs text-muted-foreground">{t.projectTitle}</span>
+              <span className="max-w-48 shrink-0 truncate text-xs text-muted-foreground">
+                {t.projectTitle}
+                {multiDevice && t.serverLabel ? ` · ${t.serverLabel}` : ""}
+              </span>
             </ComboboxItem>
           )}
         </ComboboxList>

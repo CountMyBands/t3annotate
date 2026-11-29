@@ -355,7 +355,7 @@ function SessionRow({
     if (!target) return;
     setSending(true);
     setResult(null);
-    const r = (await window.t3annotate.invoke("home:resend", s.dir, target.id, target.title)) as SendResult;
+    const r = (await window.t3annotate.invoke("home:resend", s.dir, target.id, target.title, target.serverUrl)) as SendResult;
     setSending(false);
     if (r.ok) {
       setTarget(null);
@@ -1019,52 +1019,104 @@ export function SpeechPage({ api }: { api: HomeApi }) {
 export function T3Page({ api }: { api: HomeApi }) {
   const { t3 } = api.overview;
   const pairing = usePairingCode();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const run = async (channel: string) => {
-    setBusy(true);
+  const [address, setAddress] = useState("");
+  const run = async (key: string, channel: string, ...args: unknown[]) => {
+    setBusy(key);
     setError(null);
     try {
-      api.setOverview((await window.t3annotate.invoke(channel)) as Overview);
+      api.setOverview((await window.t3annotate.invoke(channel, ...args)) as Overview);
+      return true;
     } catch (e) {
       setError(cleanError(e));
+      return false;
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="T3 Code" />
-      <SettingsSection title="Connection">
+      <SettingsSection title="Devices">
+        {t3.servers.map((server) => (
+          <SettingsRow
+            key={server.mcpUrl}
+            title={server.label}
+            description={
+              <>
+                <span className="font-mono">{new URL(server.mcpUrl).host}</span>
+                {" · "}
+                {server.signedIn
+                  ? `Signed in${server.signedInAt ? ` ${fmtWhen(server.signedInAt).toLowerCase()}` : ""}; its threads show in the picker`
+                  : "Not signed in"}
+              </>
+            }
+            control={
+              <div className="flex items-center gap-1">
+                {server.signedIn ? (
+                  <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void run(server.mcpUrl, "home:signOut", server.mcpUrl)}>
+                    <LogOutIcon /> Sign out
+                  </Button>
+                ) : (
+                  <Button size="sm" disabled={busy !== null} onClick={() => void run(server.mcpUrl, "home:signIn", server.mcpUrl)}>
+                    {busy === server.mcpUrl ? <Spinner size="sm" /> : <LogInIcon />}
+                    {busy === server.mcpUrl ? "Waiting for browser…" : "Sign in"}
+                  </Button>
+                )}
+                {!server.local ? (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-destructive"
+                    aria-label={`Remove ${server.label}`}
+                    title="Remove this device"
+                    disabled={busy !== null}
+                    onClick={() => void run(server.mcpUrl, "home:removeT3Server", server.mcpUrl)}
+                  >
+                    <XIcon />
+                  </Button>
+                ) : null}
+              </div>
+            }
+          >
+            {pairing && busy === server.mcpUrl ? <PairingCode pairing={pairing} /> : null}
+          </SettingsRow>
+        ))}
         <SettingsRow
-          title={t3.signedIn ? "Signed in" : "Not signed in"}
-          description={
-            t3.signedIn
-              ? `Frames are sent as images.${t3.signedInAt ? ` Signed in ${fmtWhen(t3.signedInAt).toLowerCase()}; sign-ins last 30 days.` : ""}`
-              : "Without signing in, annotations go through the t3 command line as text, with frames as file paths."
-          }
-          control={
-            t3.signedIn ? (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void run("home:signOut")}>
-                <LogOutIcon /> Sign out
-              </Button>
-            ) : (
-              <Button size="sm" disabled={busy} onClick={() => void run("home:signIn")}>
-                {busy ? <Spinner size="sm" /> : <LogInIcon />}
-                {busy ? "Waiting for browser…" : "Sign in"}
-              </Button>
-            )
-          }
+          title="Add a device"
+          description="Threads on another computer, through T3 Connect. In T3 Code there: Settings > Sharing & access > Use T3 Code in another app (MCP), then copy the URL."
         >
-          {pairing ? <PairingCode pairing={pairing} /> : null}
-          {error ? <p className="text-xs break-words text-destructive-foreground">{error}</p> : null}
+          <form
+            className="flex items-center gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (await run("add", "home:addT3Server", address)) setAddress("");
+            }}
+          >
+            <Input
+              size="sm"
+              aria-label="T3 Connect MCP URL"
+              placeholder="https://….t3coderelay.com/mcp"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              className="font-mono"
+            />
+            <Button size="sm" type="submit" disabled={!address.trim() || busy !== null}>
+              {busy === "add" ? <Spinner size="sm" /> : <PlusIcon />} Add
+            </Button>
+          </form>
         </SettingsRow>
-        <SettingsRow title="Server" description="The T3 Code server running on this PC." control={<span className="font-mono text-xs text-muted-foreground">{t3.origin}</span>} />
-        <SettingsRow
-          title="Access level"
-          description="On the approval page, choose Full access. T3 refuses sends to full-access threads from a lower level."
-        />
+        {error ? (
+          <div data-slot="settings-row" className="px-4 py-3 text-xs break-words text-destructive-foreground">
+            {error}
+          </div>
+        ) : null}
       </SettingsSection>
+      <p className="px-4 text-xs text-muted-foreground">
+        When T3 asks, choose Full access: it refuses sends to full-access threads from a lower level. Through T3 Connect
+        you approve with your T3 Connect account.
+      </p>
     </div>
   );
 }

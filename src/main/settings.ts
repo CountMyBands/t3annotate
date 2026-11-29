@@ -36,6 +36,8 @@ export interface Settings {
   captureOutput: number;
   /** Word fixes applied to transcripts, e.g. { "row blocks": "Roblox" }. */
   replacements: Record<string, string>;
+  /** MCP URLs of other devices' T3 Code, reached through T3 Connect (besides this PC's). */
+  t3Servers: string[];
   /** Microphone deviceId from the home window; null = Windows default. */
   micDeviceId: string | null;
   micLabel: string | null;
@@ -62,6 +64,7 @@ const DEFAULTS: Settings = {
   replacements: { "row blocks": "Roblox", "roblocks": "Roblox", "t three": "T3" },
   micDeviceId: null,
   micLabel: null,
+  t3Servers: [],
 };
 
 let cached: Settings | null = null;

@@ -47,7 +47,15 @@ import { ScreenRecorder } from "./recorder";
 import { getSettings, saveSettings, type Settings } from "./settings";
 import { Speech } from "./speech";
 import { createPairingCode, type PairingCode } from "./t3";
-import { allowedIconPaths, hasSavedTokens, savedTokensAt, sendViaCli, T3, t3Origin, UnauthorizedError } from "./t3";
+import {
+  allowedIconPaths,
+  checkT3ServerUrl,
+  localMcpUrl,
+  localT3Present,
+  sendViaCli,
+  T3,
+  UnauthorizedError,
+} from "./t3";
 
 const TEST = process.env.T3ANNOTATE_TEST === "1";
 const TEST_AUDIO = process.env.T3ANNOTATE_TEST_AUDIO;
@@ -69,7 +77,25 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const speech = new Speech();
-const t3 = new T3();
+/** One client per T3 server: this PC's, and each device added through T3 Connect. */
+const t3Clients = new Map<string, T3>();
+function t3For(mcpUrl: string): T3 {
+  let client = t3Clients.get(mcpUrl);
+  if (!client) t3Clients.set(mcpUrl, (client = new T3(mcpUrl)));
+  return client;
+}
+/** Every T3 server T3 Annotate knows: this PC's (when T3 Code runs here), then added devices. */
+function t3Servers(): T3[] {
+  const remote = getSettings().t3Servers;
+  const urls = [...(localT3Present() || remote.length === 0 ? [localMcpUrl()] : []), ...remote];
+  return [...new Set(urls)].map(t3For);
+}
+const signedInServers = () => t3Servers().filter((s) => s.signedIn);
+const anySignedIn = () => signedInServers().length > 0;
+/** The server a thread lives on (threads from older caches have no server: this PC's). */
+const serverOf = (url: string | undefined): T3 => t3For(url || localMcpUrl());
+/** Name of a server for people: its T3 environment name, "This PC", or its host. */
+const serverLabel = (s: T3): string => (s.isLocal ? "This PC" : (s.label ?? new URL(s.mcpUrl).host));
 const laser = new LaserHook();
 /** Always-on hook for shortcuts bound to a mouse button (globalShortcut only takes keys). */
 const buttonWatcher = new LaserHook();
@@ -593,24 +619,26 @@ function mostCommon<T>(values: Array<T | null | undefined>): T | null {
 
 // ── T3 ─────────────────────────────────────────────────────────────────────────────────
 
+/** Threads from every signed-in T3 server, newest first, each tagged with its device. */
 async function listThreads(): Promise<ThreadListResult> {
   const settings = getSettings();
-  if (!hasSavedTokens()) {
+  const servers = signedInServers();
+  if (servers.length === 0) {
     return { threads: settings.threadCache, via: "cli", signedIn: false, lastThreadId: settings.lastThreadId };
   }
-  try {
-    const threads = await t3.listThreads();
-    saveSettings({ threadCache: threads });
-    return { threads, via: "mcp", signedIn: true, lastThreadId: settings.lastThreadId };
-  } catch (error) {
-    return {
-      threads: settings.threadCache,
-      via: "cli",
-      signedIn: !(error instanceof UnauthorizedError),
-      lastThreadId: settings.lastThreadId,
-      error: error instanceof Error ? error.message : String(error),
-    };
+  const results = await Promise.allSettled(servers.map((server) => server.listThreads()));
+  const threads = results.flatMap((r, i) =>
+    r.status === "fulfilled" ? r.value.map((t) => ({ ...t, serverLabel: serverLabel(servers[i]!) })) : [],
+  );
+  const failed = results.flatMap((r, i) =>
+    r.status === "rejected" ? [`${serverLabel(servers[i]!)}: ${errorText(r.reason)}`] : [],
+  );
+  threads.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+  if (threads.length === 0 && failed.length) {
+    return { threads: settings.threadCache, via: "cli", signedIn: anySignedIn(), lastThreadId: settings.lastThreadId, error: failed.join("; ") };
   }
+  saveSettings({ threadCache: threads });
+  return { threads, via: "mcp", signedIn: true, lastThreadId: settings.lastThreadId, error: failed.length ? failed.join("; ") : undefined };
 }
 
 interface Deliverable {
@@ -625,9 +653,10 @@ interface Deliverable {
 /** Sends a walkthrough's notes (frames as images when signed in) to a T3 thread. */
 async function deliver(
   session: Deliverable,
-  target: { threadId: string; threadTitle: string },
+  target: { threadId: string; threadTitle: string; serverUrl?: string },
   notes: Annotation[],
 ): Promise<SendResult> {
+  const server = serverOf(target.serverUrl);
   const settings = getSettings();
   const framesDir = join(session.dir, "frames");
   const withFrames = notes.filter((n) => n.frame && existsSync(join(framesDir, n.frame)));
@@ -643,10 +672,10 @@ async function deliver(
   };
   saveSettings({ lastThreadId: target.threadId });
 
-  if (hasSavedTokens()) {
+  if (server.signedIn) {
     const message = brief({ ...base, attached, inlinePaths: false });
     try {
-      await t3.sendWithImages(
+      await server.sendWithImages(
         target.threadId,
         message,
         attached.map((n, i) => ({ path: join(framesDir, n.frame!), name: `annotation-${session.id}-${i + 1}.jpg` })),
@@ -658,6 +687,10 @@ async function deliver(
       if (!(error instanceof UnauthorizedError)) return { ok: false, error: errorText(error) };
       // Expired sign-in: fall through to the text-only CLI.
     }
+  }
+  // Without a sign-in, the t3 command line can only reach this PC's server.
+  if (!server.isLocal) {
+    return { ok: false, error: `Sign in to ${serverLabel(server)} (T3 Code page) to send there.` };
   }
   const message = brief({ ...base, attached: [], inlinePaths: true });
   try {
@@ -678,7 +711,7 @@ async function send(request: SendRequest): Promise<SendResult> {
 }
 
 /** Sends an earlier walkthrough again, from History, with the notes as they were last sent. */
-async function resend(dir: string, target: { threadId: string; threadTitle: string }): Promise<SendResult> {
+async function resend(dir: string, target: { threadId: string; threadTitle: string; serverUrl?: string }): Promise<SendResult> {
   if (!normalize(dir).startsWith(normalize(sessionsDir()))) return { ok: false, error: "Not a T3 Annotate recording." };
   let meta: {
     id?: string;
@@ -712,7 +745,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /** Remembers every thread a walkthrough went to, for History. */
 function markSent(
   dir: string,
-  target: { threadId: string; threadTitle: string },
+  target: { threadId: string; threadTitle: string; serverUrl?: string },
   notes: Annotation[],
   via: "mcp" | "cli",
   title: string | null,
@@ -720,7 +753,7 @@ function markSent(
   try {
     const path = join(dir, "session.json");
     const meta = JSON.parse(readFileSync(path, "utf8"));
-    const sent = { threadId: target.threadId, title: target.threadTitle, via, at: Date.now() };
+    const sent = { threadId: target.threadId, title: target.threadTitle, via, at: Date.now(), serverUrl: target.serverUrl };
     meta.sends = [...(meta.sends ?? (meta.sentTo ? [meta.sentTo] : [])), sent];
     meta.sentTo = sent;
     meta.annotations = notes;
@@ -736,13 +769,14 @@ function markSent(
  * Signs in to T3 Code. T3's approval page asks for a one-time code when the browser isn't signed
  * in to T3, so T3 Annotate makes one, copies it to the clipboard and shows it until sign-in ends.
  */
-async function signInToT3(): Promise<void> {
+async function signInToT3(mcpUrl?: string): Promise<void> {
+  const server = mcpUrl ? t3For(mcpUrl) : (t3Servers().find((s) => s.isLocal) ?? t3Servers()[0]!);
   const show = (code: PairingCode | null) => {
     if (code) clipboard.writeText(code.code);
     for (const win of [home, pill]) if (win && !win.isDestroyed()) win.webContents.send("t3:pairingCode", code);
   };
   try {
-    await t3.signIn(show);
+    await server.signIn(show);
   } finally {
     show(null);
     updateTray();
@@ -788,7 +822,16 @@ function overview(): Overview {
     },
     sessions,
     settings: homeSettings(getSettings()),
-    t3: { signedIn: hasSavedTokens(), origin: t3Origin(), signedInAt: savedTokensAt() },
+    t3: {
+      signedIn: anySignedIn(),
+      servers: t3Servers().map((s) => ({
+        mcpUrl: s.mcpUrl,
+        label: serverLabel(s),
+        local: s.isLocal,
+        signedIn: s.signedIn,
+        signedInAt: s.signedInAt,
+      })),
+    },
     speech: speechStatus,
     displays: screen.getAllDisplays().map((d, index) => ({
       index,
@@ -986,13 +1029,33 @@ function wireIpc(): void {
     updateTray();
     return overview();
   });
-  ipcMain.handle("home:signIn", async () => {
-    await signInToT3();
+  ipcMain.handle("home:signIn", async (_e, mcpUrl?: string) => {
+    await signInToT3(mcpUrl);
     void listThreads(); // refresh the thread cache for the review card
     return overview();
   });
-  ipcMain.handle("home:signOut", () => {
-    t3.signOut();
+  // Which T3 Code server to use: "" for this PC, or another device's MCP URL (T3 Connect).
+  // Another device's T3 Code, through T3 Connect: its MCP URL from T3's "Use T3 Code in another app".
+  ipcMain.handle("home:addT3Server", async (_e, input: string) => {
+    const url = await checkT3ServerUrl(input);
+    const servers = getSettings().t3Servers;
+    if (!servers.includes(url) && url !== localMcpUrl()) saveSettings({ t3Servers: [...servers, url] });
+    return overview();
+  });
+  ipcMain.handle("home:removeT3Server", (_e, url: string) => {
+    t3For(url).signOut();
+    t3Clients.delete(url);
+    const settings = getSettings();
+    saveSettings({
+      t3Servers: settings.t3Servers.filter((u) => u !== url),
+      threadCache: settings.threadCache.filter((t) => t.serverUrl !== url),
+    });
+    updateTray();
+    return overview();
+  });
+  ipcMain.handle("home:signOut", (_e, mcpUrl?: string) => {
+    if (mcpUrl) t3For(mcpUrl).signOut();
+    else for (const server of t3Servers()) server.signOut();
     updateTray();
     return overview();
   });
@@ -1003,8 +1066,8 @@ function wireIpc(): void {
   ipcMain.on("home:openPath", (_e, path: string) => {
     if (insideData(path)) void shell.openPath(path);
   });
-  ipcMain.handle("home:resend", (_e, dir: string, threadId: string, threadTitle: string) =>
-    resend(dir, { threadId, threadTitle }),
+  ipcMain.handle("home:resend", (_e, dir: string, threadId: string, threadTitle: string, serverUrl?: string) =>
+    resend(dir, { threadId, threadTitle, serverUrl }),
   );
   ipcMain.handle("home:deleteSession", (_e, dir: string) => {
     if (normalize(dir).startsWith(normalize(sessionsDir())) && normalize(dir) !== normalize(sessionsDir())) {
@@ -1038,7 +1101,7 @@ function updateTray(): void {
       { label: recording ? `Finish annotation (${hotkey})` : `Start annotation (${hotkey})`, click: () => void toggle() },
       { type: "separator" },
       {
-        label: hasSavedTokens() ? "Signed in to T3 · sign in again" : "Sign in to T3…",
+        label: anySignedIn() ? "Signed in to T3 · sign in again" : "Sign in to T3…",
         click: () => {
           openHome();
           void signInToT3().catch((e) => console.error(e));
@@ -1088,7 +1151,7 @@ function startTestControl(): void {
           state: pillState,
           live: live && { dir: live.dir, micStartedAt: live.micStartedAt, strokes: live.strokes.length },
           speech: speech.backend,
-          signedIn: hasSavedTokens(),
+          signedIn: anySignedIn(),
         });
       }
       if (url.pathname === "/capture") {
@@ -1119,8 +1182,9 @@ function startTestControl(): void {
           () => console.log("[t3] signed in"),
           (e) => console.error("[t3] sign-in failed", e),
         );
-        for (let i = 0; i < 50 && !t3.lastAuthUrl; i++) await new Promise((r) => setTimeout(r, 100));
-        return reply({ authUrl: t3.lastAuthUrl });
+        const local = t3For(localMcpUrl());
+        for (let i = 0; i < 50 && !local.lastAuthUrl; i++) await new Promise((r) => setTimeout(r, 100));
+        return reply({ authUrl: local.lastAuthUrl });
       }
       if (url.pathname === "/home") {
         openHome();

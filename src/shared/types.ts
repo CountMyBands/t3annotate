@@ -72,6 +72,10 @@ export interface ThreadOption {
   projectIcon?: ProjectIconSpec | null;
   /** The project's favicon file on this PC, found the way T3 finds it. */
   projectFavicon?: string | null;
+  /** MCP URL of the T3 server (device) the thread lives on. */
+  serverUrl?: string;
+  /** That device's name, shown when threads come from more than one. */
+  serverLabel?: string;
   pinned: boolean;
   updatedAt: string;
   status?: string;
@@ -98,6 +102,8 @@ export interface SendRequest {
   sessionId: string;
   threadId: string;
   threadTitle: string;
+  /** The T3 server the thread lives on. */
+  serverUrl?: string;
   /** The name typed over "New annotation", if any. */
   title: string | null;
   annotations: Annotation[];
@@ -137,7 +143,7 @@ export interface SessionSummary {
   video: string | null;
   sentTo: { threadId: string; title: string; via: "mcp" | "cli"; at: number } | null;
   /** Every thread this walkthrough went to, oldest first. */
-  sends: Array<{ threadId: string; title: string; via: "mcp" | "cli"; at: number }>;
+  sends: Array<{ threadId: string; title: string; via: "mcp" | "cli"; at: number; serverUrl?: string }>;
 }
 
 export interface HomeSettings {
@@ -166,7 +172,10 @@ export interface Overview {
   stats: { walkthroughs: number; notesSent: number; words: number; minutes: number };
   sessions: SessionSummary[];
   settings: HomeSettings;
-  t3: { signedIn: boolean; origin: string; signedInAt: number | null };
+  t3: {
+    signedIn: boolean;
+    servers: Array<{ mcpUrl: string; label: string; local: boolean; signedIn: boolean; signedInAt: number | null }>;
+  };
   speech: {
     status: "missing" | "loading" | "ready" | "error";
     backend: string | null;
