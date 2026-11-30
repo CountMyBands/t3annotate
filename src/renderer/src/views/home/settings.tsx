@@ -14,7 +14,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -137,22 +137,20 @@ export function GeneralSettings({ api }: { api: HomeApi }) {
   return (
     <Page title="General" error={error}>
       <SettingsSection title="Shortcuts" description="They work everywhere, even while another app has focus.">
-        <SettingsRow
+        <BindingRow
           title="Start and finish an annotation"
           description="Press once to start recording, again to stop and review."
-          control={<BindingField kind="shortcut" value={s.hotkey} onShortcut={(hotkey) => void set({ hotkey })} />}
+          kind="shortcut"
+          value={s.hotkey}
+          onShortcut={(hotkey) => void set({ hotkey })}
         />
-        <SettingsRow
+        <BindingRow
           title="Cancel the recording"
           description="Throws away the annotation you're recording, without transcribing it. Optional."
-          control={
-            <BindingField
-              kind="shortcut"
-              value={s.cancelHotkey}
-              onShortcut={(cancelHotkey) => void set({ cancelHotkey })}
-              onClear={s.cancelHotkey ? () => void set({ cancelHotkey: "" }) : undefined}
-            />
-          }
+          kind="shortcut"
+          value={s.cancelHotkey}
+          onShortcut={(cancelHotkey) => void set({ cancelHotkey })}
+          onClear={s.cancelHotkey ? () => void set({ cancelHotkey: "" }) : undefined}
         />
       </SettingsSection>
 
@@ -231,16 +229,12 @@ export function CaptureSettings({ api }: { api: HomeApi }) {
   return (
     <Page title="Capture & laser" error={error}>
       <SettingsSection title="Laser">
-        <SettingsRow
+        <BindingRow
           title="Laser trigger"
           description="Any key, or the middle, right, back or forward mouse button. Only taken over while you record."
-          control={
-            <BindingField
-              kind="trigger"
-              value={s.laserButton === "key" ? `key:${s.laserKey?.label ?? ""}` : `${MOUSE_PREFIX}${s.laserButton}`}
-              onTrigger={(laserButton, laserKey) => void set({ laserButton, laserKey })}
-            />
-          }
+          kind="trigger"
+          value={s.laserButton === "key" ? `key:${s.laserKey?.label ?? ""}` : `${MOUSE_PREFIX}${s.laserButton}`}
+          onTrigger={(laserButton, laserKey) => void set({ laserButton, laserKey })}
         />
         <SettingsRow
           title="How it draws"
@@ -789,23 +783,50 @@ const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
  * Click, then press what you want: a key combination or mouse button for a shortcut, or any
  * single key or mouse button for the laser trigger. Esc cancels.
  */
-function BindingField({
-  kind,
-  value,
-  onShortcut,
-  onTrigger,
-  onClear,
-}: {
+type BindingProps = {
   kind: "shortcut" | "trigger";
   /** Shortcut accelerator ("Control+Alt+A", "Mouse:x2"), or the trigger as "Mouse:x1" / "key:F13". */
   value: string;
   onShortcut?: (accelerator: string) => void;
   onTrigger?: (button: Overview["settings"]["laserButton"], key: { vk: number; label: string } | null) => void;
   onClear?: () => void;
-}) {
-  const [recording, setRecording] = useState(false);
+};
+
+/** A settings row with a shortcut or trigger field. A rejected key's reason shows under the description. */
+function BindingRow({ title, description, ...field }: BindingProps & { title: string; description: string }) {
   // Why the last key or button pressed while recording wasn't taken.
   const [rejected, setRejected] = useState<string | null>(null);
+  return (
+    <SettingsRow
+      title={title}
+      description={
+        <>
+          {description}
+          {rejected ? (
+            <span className="mt-1 flex items-center gap-1 text-warning-foreground">
+              <TriangleAlertIcon className="size-3 shrink-0" />
+              {rejected}
+            </span>
+          ) : null}
+        </>
+      }
+      control={<BindingField {...field} onRejected={setRejected} />}
+    />
+  );
+}
+
+function BindingField({
+  kind,
+  value,
+  onShortcut,
+  onTrigger,
+  onClear,
+  onRejected: setRejected,
+}: BindingProps & { onRejected: (reason: string | null) => void }) {
+  const [recording, setRecording] = useState(false);
+  // Width when recording starts, so the prompt doesn't make the field jump.
+  const [width, setWidth] = useState<number | null>(null);
+  const ref = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!recording) return;
@@ -855,8 +876,9 @@ function BindingField({
       window.removeEventListener("mousedown", onMouse, true);
       window.removeEventListener("auxclick", stop, true);
       window.removeEventListener("contextmenu", stop, true);
+      setRejected(null);
     };
-  }, [recording, kind, onShortcut, onTrigger]);
+  }, [recording, kind, onShortcut, onTrigger, setRejected]);
 
   const keys =
     kind === "trigger"
@@ -866,15 +888,18 @@ function BindingField({
   return (
     <div className="relative flex items-center">
       <Button
+        ref={ref}
         variant="outline"
-        className={cn("w-56 justify-center", onClear && "px-8", recording && "border-ring ring-[3px] ring-ring/24")}
-        onClick={() => setRecording(true)}
+        className={cn("min-w-24 justify-center", onClear && !recording && "pe-8", recording && "border-ring ring-[3px] ring-ring/24")}
+        style={recording && width ? { minWidth: width } : undefined}
+        onClick={() => {
+          setWidth(ref.current?.offsetWidth ?? null);
+          setRecording(true);
+        }}
         onBlur={() => setRecording(false)}
       >
         {recording ? (
-          <span className={cn("truncate", rejected ? "text-warning-foreground" : "text-muted-foreground")}>
-            {rejected ?? (kind === "shortcut" ? "Press keys or a mouse button…" : "Press a key or mouse button…")}
-          </span>
+          <span className="text-muted-foreground">{kind === "shortcut" ? "Press a shortcut…" : "Press a key or button…"}</span>
         ) : keys.length ? (
           <KbdGroup>
             {keys.map((k) => (
