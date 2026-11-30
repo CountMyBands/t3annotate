@@ -72,7 +72,7 @@ export function HomePage({ api }: { api: HomeApi }) {
       <SetupBanner />
       {overview.sessions.length > 0 ? (
         <section className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between ps-4 pe-2">
+          <div className="flex items-center justify-between ps-4 pe-3">
             <h2 className="font-semibold text-base">Activity</h2>
             <Select items={RANGES} value={range} onValueChange={(v) => v && setRange(String(v))}>
               <SelectTrigger variant="ghost" size="xs" className="w-auto min-w-0 font-medium text-foreground">
@@ -99,7 +99,7 @@ export function HomePage({ api }: { api: HomeApi }) {
       ) : null}
 
       <section className="flex flex-col gap-1">
-        <h2 className="px-4 pb-1 font-semibold text-base">Get started</h2>
+        <h2 className="px-4 pb-1.5 font-semibold text-base">Get started</h2>
         <StartRow
           icon={<ScanLineIcon />}
           title="Start an annotation"
@@ -263,7 +263,7 @@ export function HistoryPage({ api }: { api: HomeApi }) {
     };
   }, []);
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <PageHeader
         title="History"
         action={
@@ -339,7 +339,7 @@ function SessionRow({
 
   return (
     <div className="group flex flex-col">
-      <div className="flex gap-3.5 px-3 pt-3 pb-2">
+      <div className="flex gap-4 px-4 pt-3 pb-2">
         <Thumb session={s} className="h-[4.5rem] w-32">
           <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 font-medium text-[10px] text-white tabular-nums">
             {fmtDuration(s.durationMs)}
@@ -354,7 +354,7 @@ function SessionRow({
           </div>
           <div className="line-clamp-2 text-xs text-foreground/80">{s.preview || "Nothing was said."}</div>
         </div>
-        <div className="-me-1 flex shrink-0 items-start gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
+        <div className="flex shrink-0 items-start gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
           {s.video ? (
             <Button size="icon-xs" variant="ghost-muted" title="Play the video" aria-label="Play the video" onClick={() => window.t3annotate.send("home:openPath", s.video)}>
               <PlayIcon />
@@ -381,13 +381,13 @@ function SessionRow({
 
       {/* A failed send keeps its target, so its error shows above the send bar. */}
       {target && result ? (
-        <div className="mx-3 mb-1 flex items-start gap-1.5 text-xs break-words text-destructive-foreground">
+        <div className="mx-4 mb-1 flex items-start gap-1.5 text-xs break-words text-destructive-foreground">
           <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
           <span className="min-w-0">{result}</span>
         </div>
       ) : null}
       {/* Where it went, and sending it somewhere else. */}
-      <div className="flex min-h-10 items-center gap-2 px-3 pb-2">
+      <div className="flex min-h-9 items-center gap-2 px-4 pb-3">
         {target ? (
           <>
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
@@ -472,7 +472,7 @@ export function VocabularyPage({ api }: { api: HomeApi }) {
     void api.update({ replacements: map });
   };
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <PageHeader
         title="Vocabulary"
         description="The speech model sometimes mishears names. Each word fix rewrites what it heard before your notes are built."

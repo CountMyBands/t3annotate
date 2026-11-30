@@ -124,7 +124,7 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
 
   return (
     <div data-pill-surface className="t3annotate-enter flex w-[38rem] flex-col overflow-hidden rounded-[20px] border bg-popover text-popover-foreground shadow-[0_24px_72px_-20px_rgb(0_0_0/90%)] dark:border-white/8">
-      <div className="flex items-center gap-2 px-4 pt-3.5 pb-3">
+      <div className="flex items-center gap-2 px-4 py-3">
         <input
           aria-label="Annotation name"
           value={title}

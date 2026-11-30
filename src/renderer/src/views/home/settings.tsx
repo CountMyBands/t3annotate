@@ -45,12 +45,10 @@ function useSettingUpdate(api: HomeApi) {
 
 function Page({ title, description, error, children }: { title: string; description?: string; error?: string | null; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col gap-4">
-        <PageHeader title={title} description={description} />
-        {error ? <Notice tone="error">{error}</Notice> : null}
-      </div>
-      {children}
+    <div className="flex flex-col gap-6">
+      <PageHeader title={title} description={description} />
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      <div className="flex flex-col gap-8">{children}</div>
     </div>
   );
 }
@@ -450,10 +448,11 @@ export function AudioSettings({ api, devices }: { api: HomeApi; devices: MicDevi
             </>
           }
         >
-          {sp.status === "missing" ? (
+          {sp.error ? (
+            <p className="text-xs break-words text-destructive-foreground">{sp.error}</p>
+          ) : sp.status === "missing" ? (
             <p className="text-xs text-muted-foreground">It downloads by itself; the progress shows on Home.</p>
-          ) : null}
-          {sp.error ? <p className="text-xs break-words text-destructive-foreground">{sp.error}</p> : null}
+          ) : undefined}
         </SettingsRow>
         <SettingsRow
           title="Voice detection"
@@ -689,7 +688,7 @@ function DeviceRow({
 
 function Step({ n, children }: { n: number; children: ReactNode }) {
   return (
-    <li className="flex items-start gap-2.5">
+    <li className="flex items-start gap-2">
       <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] font-medium text-[11px] text-muted-foreground tabular-nums">
         {n}
       </span>
@@ -747,7 +746,7 @@ function NumberSetting({
           <NumberFieldIncrement aria-label={`More ${unit}`} />
         </NumberFieldGroup>
       </NumberField>
-      <span className="w-14 text-xs text-muted-foreground">{unit}</span>
+      <span className="text-xs text-muted-foreground">{unit}</span>
     </div>
   );
 }
@@ -865,10 +864,10 @@ function BindingField({
       : shortcutKeys(value);
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="relative flex items-center">
       <Button
         variant="outline"
-        className={cn("w-56 justify-center", recording && "border-ring ring-[3px] ring-ring/24")}
+        className={cn("w-56 justify-center", onClear && "px-8", recording && "border-ring ring-[3px] ring-ring/24")}
         onClick={() => setRecording(true)}
         onBlur={() => setRecording(false)}
       >
@@ -888,15 +887,17 @@ function BindingField({
           <span className="text-muted-foreground">Not set</span>
         )}
       </Button>
-      {/* Shortcut rows keep the clear button's slot, so their fields line up. */}
-      {kind === "shortcut" ? (
-        <span className="flex size-8 items-center justify-center">
-          {onClear ? (
-            <Button size="icon-sm" variant="ghost-muted" aria-label="Clear shortcut" title="Clear" onClick={onClear}>
-              <XIcon />
-            </Button>
-          ) : null}
-        </span>
+      {onClear && !recording ? (
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          className="absolute end-1 top-1/2 -translate-y-1/2"
+          aria-label="Clear shortcut"
+          title="Clear"
+          onClick={onClear}
+        >
+          <XIcon />
+        </Button>
       ) : null}
     </div>
   );
