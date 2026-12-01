@@ -28,6 +28,39 @@ export interface TimedWord {
   endMs: number;
 }
 
+/** A top-level window: its program, title and bounds in physical screen pixels. */
+export interface WindowInfo {
+  app: string | null;
+  title: string | null;
+  rect: { x: number; y: number; width: number; height: number } | null;
+}
+
+/** A key or mouse button press while recording. Mouse positions are global DIPs; t is Date.now(). */
+export type InputEvent =
+  | { kind: "key"; vk: number; edge: "down" | "up"; t: number }
+  | { kind: "button"; button: "left" | "right" | "middle" | "x1" | "x2"; edge: "down" | "up"; x: number; y: number; t: number }
+  | { kind: "wheel"; delta: number; x: number; y: number; t: number };
+
+/** A fraction-of-the-screen rectangle (0..1). */
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** One laser stroke in a note. */
+export interface Mark {
+  startMs: number;
+  endMs: number;
+  /** Bounds of the stroke as fractions of its display. */
+  box: Box;
+  /** That display's size in physical pixels, so the box can be given in pixels. */
+  screen?: { width: number; height: number };
+  /** Video time just after the stroke ended, when the whole trail is on screen. */
+  frameMs: number;
+}
+
 export interface Annotation {
   id: string;
   /** Milliseconds from the start of the video. */
@@ -40,10 +73,18 @@ export interface Annotation {
   where?: string;
   /** Centre of the laser stroke as a fraction of the screen, for zoomed thumbnails. */
   focus?: { x: number; y: number };
+  /** Every laser stroke in this note (one sentence can point at several things). */
+  marks?: Mark[];
+  /** The window pointed at, or in front for a note with no laser. */
+  window?: { app: string | null; title: string | null };
+  /** What was pressed during the note, e.g. "W held 0:40.2–0:41.0 · left click at 812,440 (0:42.0)". */
+  input?: string;
   /** Video time of the attached frame. */
   frameMs: number;
   /** File name under the session's frames/ folder, once extracted. */
   frame?: string;
+  /** File name under the session's sheets/ folder: the image sent for this note. */
+  sheet?: string;
 }
 
 export interface ReviewSession {
@@ -123,6 +164,8 @@ export interface SendRequest {
   /** The name typed over "New annotation", if any. */
   title: string | null;
   annotations: Annotation[];
+  /** Marked as a test in the review card: the message tells the agent not to act on it. */
+  test?: boolean;
 }
 
 export interface SendResult {
@@ -174,6 +217,7 @@ export interface HomeSettings {
   laserColor: "red" | "yellow" | "green" | "cyan" | "magenta" | "white";
   laserWidth: "thin" | "medium" | "thick";
   includeUnpointed: boolean;
+  logInput: boolean;
   pillPosition: "bottom" | "top";
   /** Set once the pill has been dragged somewhere; null puts it back. */
   pillAnchor: { x: number; y: number } | null;

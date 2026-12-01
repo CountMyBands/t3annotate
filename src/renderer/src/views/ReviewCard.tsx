@@ -15,6 +15,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/
 import { Kbd, KbdGroup } from "~/components/ui/kbd";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 import type { Annotation, ProjectOption, ReviewSession, SendResult, ThreadListResult, ThreadOption } from "../../../shared/types";
@@ -43,6 +44,8 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState(DEFAULT_TITLE);
+  // A test send tells the agent not to act on it.
+  const [test, setTest] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
   // Notes start folded: the frames strip and the thread picker are usually all you need.
   const [notesOpen, setNotesOpen] = useState(false);
@@ -57,12 +60,28 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    let fresh = false;
     setLoadingThreads(true);
+    // The last listing shows at once; the fresh one (usually fetched while recording) replaces it.
+    void window.t3annotate.invoke("threads:cached").then((r) => {
+      if (!cancelled && !fresh) applyThreads(r as ThreadListResult);
+    });
     void window.t3annotate
       .invoke("threads:list")
-      .then((r) => applyThreads(r as ThreadListResult))
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoadingThreads(false));
+      .then((r) => {
+        fresh = true;
+        if (!cancelled) applyThreads(r as ThreadListResult);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingThreads(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [applyThreads]);
 
   const signIn = async () => {
@@ -93,6 +112,7 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
       threadTitle: thread.newThread ? `New thread in ${thread.projectTitle}` : thread.title,
       serverUrl: thread.serverUrl,
       annotations: notes,
+      test,
     })) as SendResult;
     setSending(false);
     const sentTo = thread.newThread
@@ -100,7 +120,7 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
       : thread;
     if (result.ok) window.t3annotate.send("session:sent", sentTo, result.images ?? 0);
     else setError(result.error ?? "Sending failed.");
-  }, [thread, sending, session.id, notes, title]);
+  }, [thread, sending, session.id, notes, title, test]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -264,6 +284,13 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
             side={pickerSide}
           />
         </div>
+        <label
+          className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+          title="Tells the agent this is a test: don't change anything, just say what it would do"
+        >
+          <Switch size="sm" checked={test} onCheckedChange={setTest} disabled={sending} />
+          Test
+        </label>
         <Button size="sm" variant="ghost" onClick={() => window.t3annotate.send("session:discard", true)} disabled={sending}>
           Discard
         </Button>

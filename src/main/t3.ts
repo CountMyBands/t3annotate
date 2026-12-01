@@ -203,6 +203,24 @@ class Provider implements OAuthClientProvider {
 }
 
 /** One T3 Code server: this PC's, or another device's through T3 Connect. */
+interface RawProject {
+  id: string;
+  title: string;
+  workspaceRoot?: string;
+  faviconPath?: string | null;
+  projectIcon?: ProjectIconSpec | null;
+}
+
+interface RawThread {
+  threadId: string;
+  projectId: string;
+  title: string;
+  pinned?: boolean;
+  parentThreadId?: string | null;
+  updatedAt: string;
+  status?: string;
+}
+
 export class T3 {
   private client: Client | null = null;
   lastAuthUrl: string | null = null;
@@ -390,29 +408,46 @@ export class T3 {
     }
   }
 
-  async listThreads(): Promise<{ threads: ThreadOption[]; projects: ProjectOption[] }> {
-    // The environment's own name ("Settings > name" in T3), to tell devices apart in the picker.
-    try {
-      const env: { label?: string } = await this.call("t3_environment_read", {});
-      if (env?.label && env.label !== this.label) writeAuth(this.origin, { ...readAuth(this.origin), label: env.label });
-    } catch {
-      // older servers: keep the address as the name
-    }
-    const projects: Array<{
-      id: string;
-      title: string;
-      workspaceRoot?: string;
-      faviconPath?: string | null;
-      projectIcon?: ProjectIconSpec | null;
-    }> = [];
+  private async listProjects(): Promise<RawProject[]> {
+    const projects: RawProject[] = [];
     for (let cursor: number | undefined = 0; cursor !== undefined && cursor !== null; ) {
-      const page: { projects: typeof projects; nextCursor?: number | null } = await this.call("t3_project_list", {
+      const page: { projects: RawProject[]; nextCursor?: number | null } = await this.call("t3_project_list", {
         cursor,
         limit: 100,
       });
       projects.push(...page.projects);
       cursor = page.nextCursor ?? undefined;
     }
+    return projects;
+  }
+
+  /** Unsettled threads in every project, at most 10 pages. */
+  private async listRawThreads(): Promise<RawThread[]> {
+    const threads: RawThread[] = [];
+    for (let cursor: number | undefined = 0, pages = 0; cursor !== undefined && pages < 10; pages++) {
+      const page: { threads: RawThread[]; nextCursor?: number | null } = await this.call("t3_thread_list", {
+        allProjects: true,
+        settled: false,
+        cursor,
+        limit: 100,
+      });
+      threads.push(...page.threads);
+      cursor = page.nextCursor ?? undefined;
+    }
+    return threads;
+  }
+
+  async listThreads(): Promise<{ threads: ThreadOption[]; projects: ProjectOption[] }> {
+    // One connection first, then the name, projects and threads all at once.
+    await this.connect();
+    // The environment's own name ("Settings > name" in T3), to tell devices apart in the picker.
+    const named = this.call<{ label?: string }>("t3_environment_read", {}).then(
+      (env) => {
+        if (env?.label && env.label !== this.label) writeAuth(this.origin, { ...readAuth(this.origin), label: env.label });
+      },
+      () => {}, // older servers: keep the address as the name
+    );
+    const [projects, rawThreads] = await Promise.all([this.listProjects(), this.listRawThreads(), named]);
     const byId = new Map(
       projects.map((p) => [
         p.id,
@@ -425,37 +460,20 @@ export class T3 {
         },
       ]),
     );
-    const threads: ThreadOption[] = [];
-    for (let cursor: number | undefined = 0, pages = 0; cursor !== undefined && pages < 10; pages++) {
-      const page: {
-        threads: Array<{
-          threadId: string;
-          projectId: string;
-          title: string;
-          pinned?: boolean;
-          parentThreadId?: string | null;
-          updatedAt: string;
-          status?: string;
-        }>;
-        nextCursor?: number | null;
-      } = await this.call("t3_thread_list", { allProjects: true, settled: false, cursor, limit: 100 });
-      for (const t of page.threads) {
-        if (t.parentThreadId) continue; // subagent threads
-        threads.push({
-          id: t.threadId,
-          title: t.title || "Untitled thread",
-          projectId: t.projectId,
-          projectTitle: byId.get(t.projectId)?.title ?? "Project",
-          projectIcon: byId.get(t.projectId)?.icon ?? null,
-          projectFavicon: byId.get(t.projectId)?.favicon ?? null,
-          pinned: !!t.pinned,
-          updatedAt: t.updatedAt,
-          status: t.status,
-          serverUrl: this.mcpUrl,
-        });
-      }
-      cursor = page.nextCursor ?? undefined;
-    }
+    const threads: ThreadOption[] = rawThreads
+      .filter((t) => !t.parentThreadId) // subagent threads
+      .map((t) => ({
+        id: t.threadId,
+        title: t.title || "Untitled thread",
+        projectId: t.projectId,
+        projectTitle: byId.get(t.projectId)?.title ?? "Project",
+        projectIcon: byId.get(t.projectId)?.icon ?? null,
+        projectFavicon: byId.get(t.projectId)?.favicon ?? null,
+        pinned: !!t.pinned,
+        updatedAt: t.updatedAt,
+        status: t.status,
+        serverUrl: this.mcpUrl,
+      }));
     threads.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
     const projectOptions: ProjectOption[] = projects.map((p) => ({
       id: p.id,

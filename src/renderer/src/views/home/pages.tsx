@@ -292,12 +292,19 @@ export function HistoryPage({ api }: { api: HomeApi }) {
   const [threads, setThreads] = useState<ThreadListResult | null>(null);
   useEffect(() => {
     let cancelled = false;
+    let fresh = false;
+    void window.t3annotate.invoke("threads:cached").then((r) => {
+      if (!cancelled && !fresh) setThreads(r as ThreadListResult);
+    });
     const load = async (attempt: number) => {
       const r = (await window.t3annotate.invoke("threads:list")) as ThreadListResult;
       if (cancelled) return;
       // T3 can be busy right after a walkthrough; try once more before giving up.
       if (r.threads.length === 0 && r.error && attempt === 0) setTimeout(() => void load(1), 2000);
-      else setThreads(r);
+      else {
+        fresh = true;
+        setThreads(r);
+      }
     };
     void load(0);
     return () => {
@@ -679,10 +686,15 @@ export function ConfigurationPage({ api }: { api: HomeApi }) {
           control={<Switch checked={s.includeUnpointed} onCheckedChange={(includeUnpointed) => void set({ includeUnpointed })} />}
         />
         <SettingsRow
+          title="Keys and clicks"
+          description="Each note says which keys and mouse buttons you pressed. Typing is counted, never spelled out."
+          control={<Switch checked={s.logInput} onCheckedChange={(logInput) => void set({ logInput })} />}
+        />
+        <SettingsRow
           title="Images per message"
-          description="Frames attached to one T3 message. T3 accepts up to 8."
+          description="Note images attached to one T3 message, one per note. With more notes, they share images. The video and the zip with everything else take the rest of T3's 8."
           control={
-            <NumberSetting value={s.maxFrames} min={1} max={8} step={1} unit="images" onCommit={(maxFrames) => void set({ maxFrames })} />
+            <NumberSetting value={s.maxFrames} min={1} max={7} step={1} unit="images" onCommit={(maxFrames) => void set({ maxFrames })} />
           }
         />
       </SettingsSection>

@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import type { ThreadOption } from "../shared/types";
+import type { ProjectOption, ThreadOption } from "../shared/types";
 import { settingsPath } from "./paths";
 
 /** Laser trigger: a mouse button (x1 = Mouse 4, back; x2 = Mouse 5, forward) or a keyboard key. */
@@ -21,6 +21,8 @@ export interface Settings {
   laserWidth: "thin" | "medium" | "thick";
   /** Speech with no laser stroke becomes its own note. */
   includeUnpointed: boolean;
+  /** Notes say which keys and mouse buttons were pressed (typing is counted, not spelled out). */
+  logInput: boolean;
   pillPosition: "bottom" | "top";
   /** Where the pill was dragged: its bottom centre, as fractions of the screen. null = pillPosition. */
   pillAnchor: { x: number; y: number } | null;
@@ -34,6 +36,8 @@ export interface Settings {
   lastThreadId: string | null;
   /** Threads from the last successful listing, shown when T3 can't be reached. */
   threadCache: ThreadOption[];
+  /** Projects from the last successful listing, for "New thread in …" before T3 answers. */
+  projectCache: ProjectOption[];
   /** ddagrab output index of the monitor to record (0 = first DXGI output, normally the main one). */
   captureOutput: number;
   /** Word fixes applied to transcripts, e.g. { "row blocks": "Roblox" }. */
@@ -55,14 +59,16 @@ const DEFAULTS: Settings = {
   laserColor: "red",
   laserWidth: "medium",
   includeUnpointed: true,
+  logInput: true,
   pillPosition: "bottom",
   pillAnchor: null,
   soundCues: false,
   keepDays: 0,
   framerate: 30,
-  maxFrames: 8,
+  maxFrames: 7,
   lastThreadId: null,
   threadCache: [],
+  projectCache: [],
   captureOutput: 0,
   replacements: { "row blocks": "Roblox", "roblocks": "Roblox", "t three": "T3" },
   micDeviceId: null,
