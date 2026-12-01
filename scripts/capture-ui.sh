@@ -25,7 +25,7 @@ ev '[...document.querySelectorAll("button")].find(b=>b.textContent==="Discard").
 sleep 0.3
 cap pill review-discard
 # Discard asks once before deleting the recording.
-ev '[...document.querySelectorAll("button")].find(b=>b.textContent==="Delete recording").click()' pill
+ev '[...document.querySelectorAll("button")].find(b=>b.textContent==="Delete").click()' pill
 sleep 1.5
 
 # Home window pages.

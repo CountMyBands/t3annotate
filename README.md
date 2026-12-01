@@ -26,8 +26,9 @@ It was built for playtesting games: walk through your game, circle the health ba
 
 - **A laser that stays out of the way.** A glowing trail follows your cursor while you hold the trigger and fades when you let go. Your game keeps every other click.
 - **Your words, matched to what you pointed at.** Speech is transcribed on your PC with Parakeet, with a timestamp on every word, so each circle gets the sentence you said while drawing it.
-- **Real screenshots in the thread.** Frames arrive as image attachments, with a timestamped transcript and a link to the full recording. A thread on another device gets the video and transcript attached too.
-- **Nothing leaves your PC except the message.** Recording, transcription and storage are local. The message goes to the T3 Code server the thread is on.
+- **Real screenshots in the thread.** Each note arrives as an image attachment: the moment you pointed, a zoom on what you circled and a strip of frames across the note.
+- **The whole recording goes too.** The video is attached (in parts of up to 50 MB when it's long), and the transcript, keys and clicks and every full-size frame come in a zip, so an agent on any device has everything.
+- **Only goes where you send it.** Recording, transcription and storage are local. The message and its zip go to the T3 Code server the thread is on.
 - **Out of the frame.** While recording, the pill is hidden from screen capture, so it never covers what you're showing. Drag it anywhere; it stays where you leave it.
 - **Configurable.** Shortcuts and the laser trigger take any key or mouse button; hold-to-draw or click-to-toggle; fade, colour, thickness and more.
 

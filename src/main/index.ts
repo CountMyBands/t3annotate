@@ -33,8 +33,14 @@ import type {
   ThreadListResult,
   ThreadOption,
   TimedWord,
+  Box,
+  InputEvent,
+  WindowInfo,
 } from "../shared/types";
 import { buildAnnotations, type GestureSpan } from "./annotate";
+import { makeBundle, prepareVideo, removeVideoCopies } from "./bundle";
+import { describeInput, inputLogMarkdown, inputSpans, type RawInput } from "./inputLog";
+import { browserBarsBox, isBrowser, mostCommonBy } from "./windows";
 import { createHomeWindow, listSessions, showHome } from "./home";
 import { appIcon, trayIcon } from "./icon";
 import { checkForUpdates, downloadUpdate, getUpdateState, installUpdate, startUpdater } from "./updater";
@@ -43,7 +49,22 @@ import { downloadModels, ensureSetup, getSetupState, modelsPresent, watchSetup }
 import { LaserHook, type LaserHandlers } from "./laser";
 import { mouseShortcutButton, shortcutLabel, triggerLabel } from "../shared/labels";
 import { dataDir, sessionsDir } from "./paths";
-import { audioToPcm, brief, extractFrames, muxAudio, pcmStats, removeQuietly, transcriptMarkdown, writeJson } from "./pipeline";
+import {
+  audioToPcm,
+  brief,
+  buildSheets,
+  bundleReadme,
+  extractFrames,
+  imageLabels,
+  muxAudio,
+  packImages,
+  pcmStats,
+  removeQuietly,
+  transcriptMarkdown,
+  writeJson,
+  type BriefInput,
+  type VideoInfo,
+} from "./pipeline";
 import { ScreenRecorder } from "./recorder";
 import { getSettings, saveSettings, type Settings } from "./settings";
 import { Speech } from "./speech";
@@ -334,6 +355,8 @@ interface Stroke {
   displayId: number;
   points: LaserPoint[];
   app: string | null;
+  /** The window the stroke started over. */
+  window?: WindowInfo | null;
 }
 
 interface Live {
@@ -343,6 +366,10 @@ interface Live {
   recorder: ScreenRecorder;
   strokes: Stroke[];
   current: Stroke | null;
+  /** Keys and mouse buttons pressed while recording (when "logInput" is on). */
+  inputs: InputEvent[];
+  /** The window in front, each time it changed. */
+  windows: Array<{ t: number; window: WindowInfo | null }>;
   micStartedAt: number | null;
   micError: string | null;
   audio: WriteStream;
@@ -358,9 +385,13 @@ interface Finished {
   id: string;
   dir: string;
   app: string | null;
+  window: { app: string | null; title: string | null } | null;
+  startedAt: number;
   durationMs: number;
   videoPath: string;
   muxed: Promise<string>;
+  /** Each note's image, made after the review card opens. */
+  sheets: Promise<void>;
   annotations: Annotation[];
 }
 
@@ -410,6 +441,8 @@ async function startWalkthrough(): Promise<void> {
       recorder: new ScreenRecorder(),
       strokes: [],
       current: null,
+      inputs: [],
+      windows: [],
       micStartedAt: null,
       micError: null,
       audio: createWriteStream(join(dir, "audio.webm")),
@@ -423,6 +456,8 @@ async function startWalkthrough(): Promise<void> {
     showOverlays(true);
     pillSize = { width: 340, height: 64 };
     if (settings.soundCues) pill?.webContents.send("pill:cue", "start");
+    // List threads while recording, so the review card has them (and a warm connection) at once.
+    if (anySignedIn()) void listThreads(true).catch(() => {});
     setPill({
       phase: "recording",
       startedAt: session.startedAt,
@@ -435,11 +470,17 @@ async function startWalkthrough(): Promise<void> {
     pill?.webContents.send("mic:start", mic);
 
     laserHandlers = {
-        onDown: (point, appName) => {
+        onDown: (point, appName, window) => {
           if (live !== session) return;
           const display = screen.getDisplayNearestPoint(point);
-          session.current = { displayId: display.id, points: [point], app: appName };
+          session.current = { displayId: display.id, points: [point], app: appName, window: window ?? null };
           sendLaser(display, "down", point);
+        },
+        onInput: (event) => {
+          if (live === session) session.inputs.push(event);
+        },
+        onWindow: (window, t) => {
+          if (live === session) session.windows.push({ t, window });
         },
         onMove: (point) => {
           const stroke = session.current;
@@ -465,9 +506,14 @@ async function startWalkthrough(): Promise<void> {
           trigger: settings.laserButton === "key" && !settings.laserKey ? "x1" : settings.laserButton,
           vk: settings.laserKey?.vk,
           mode: settings.laserMode,
+          logInput: settings.logInput,
+          watchWindows: true,
         },
         laserHandlers,
       )
+      .then(() => {
+        session.windows.unshift({ t: session.startedAt, window: laser.startWindow });
+      })
       .catch((error) => {
         console.error(error);
         if (live === session) setRecordingHint(session, "Laser unavailable: the mouse hook did not start.");
@@ -505,7 +551,7 @@ function setRecordingHint(session: Live, hint: string, ms = 6000): void {
   }, ms);
 }
 
-/** Roblox first person / shift-lock pins the cursor, so a held laser can't move. */
+/** Some apps pin the cursor (games in first person, mouse-look), so a held laser can't move. */
 function maybeHintLockedCursor(session: Live, stroke: Stroke): void {
   const first = stroke.points[0]!;
   const last = stroke.points.at(-1)!;
@@ -514,7 +560,7 @@ function maybeHintLockedCursor(session: Live, stroke: Stroke): void {
   const ys = stroke.points.map((p) => p.y);
   const spread = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   if (spread < 12) {
-    setRecordingHint(session, "Cursor is locked. Leave shift-lock or first person to point.");
+    setRecordingHint(session, "The cursor is locked. Unlock it in the app (mouse-look, first person) to point.");
   }
 }
 
@@ -578,7 +624,6 @@ async function stopWalkthrough(): Promise<void> {
     setTimeout(() => showOverlays(false), getSettings().laserFadeMs + 200);
 
     const settings = getSettings();
-    const appName = mostCommon(session.strokes.map((s) => s.app)) ?? laser.startApp;
     let warning: string | undefined;
     let words: TimedWord[] = [];
     const audioPath = join(session.dir, "audio.webm");
@@ -599,53 +644,135 @@ async function stopWalkthrough(): Promise<void> {
       words = raw.map((w) => ({ text: w.text, startMs: Math.round(w.startMs + offset), endMs: Math.round(w.endMs + offset) }));
     }
 
-    const gestures: GestureSpan[] = session.strokes
-      .filter((s) => s.points.length > 0)
-      .map((s) => {
-        const display = screen.getAllDisplays().find((d) => d.id === s.displayId) ?? screen.getPrimaryDisplay();
-        const b = display.bounds;
-        const cx = s.points.reduce((a, p) => a + p.x, 0) / s.points.length;
-        const cy = s.points.reduce((a, p) => a + p.y, 0) / s.points.length;
-        return {
-          startMs: s.points[0]!.t - video.startedAt,
-          endMs: s.points.at(-1)!.t - video.startedAt,
-          cx: (cx - b.x) / b.width,
-          cy: (cy - b.y) / b.height,
-        };
-      });
+    // The recorded display: where most of the pointing was, else the one the pill is on.
+    const displays = screen.getAllDisplays();
+    const displayOf = (id: number | null | undefined) =>
+      displays.find((d) => d.id === id) ?? pillDisplay ?? screen.getPrimaryDisplay();
+    const recorded = displayOf(mostCommon(session.strokes.map((s) => s.displayId)));
+    const physical = (d: Display) => ({
+      width: Math.round(d.bounds.width * d.scaleFactor),
+      height: Math.round(d.bounds.height * d.scaleFactor),
+    });
+    const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+    const strokes = session.strokes.filter((s) => s.points.length > 0);
+    const gestures: GestureSpan[] = strokes.map((s) => {
+      const display = displayOf(s.displayId);
+      const b = display.bounds;
+      const xs = s.points.map((p) => clamp01((p.x - b.x) / b.width));
+      const ys = s.points.map((p) => clamp01((p.y - b.y) / b.height));
+      const window = s.window ? { app: s.window.app, title: s.window.title } : s.app ? { app: s.app, title: null } : undefined;
+      return {
+        startMs: s.points[0]!.t - video.startedAt,
+        endMs: s.points.at(-1)!.t - video.startedAt,
+        cx: xs.reduce((a, v) => a + v, 0) / xs.length,
+        cy: ys.reduce((a, v) => a + v, 0) / ys.length,
+        box: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) },
+        screen: physical(display),
+        ...(window ? { window } : {}),
+      };
+    });
 
     setPill({ phase: "transcribing", detail: "Grabbing frames…" });
     const built = buildAnnotations(words, gestures, {
       durationMs: video.durationMs,
-      maxFrames: settings.maxFrames,
       replacements: settings.replacements,
     });
     const annotations = settings.includeUnpointed ? built : built.filter((n) => n.laser);
+
+    // Which window each note is about: the one under the laser, else the one in front then.
+    const frontAt = (ms: number): WindowInfo | null => {
+      const t = video.startedAt + ms;
+      let w = session.windows[0]?.window ?? laser.startWindow;
+      for (const e of session.windows) {
+        if (e.t <= t) w = e.window;
+        else break;
+      }
+      return w;
+    };
+    const strokeAt = (ms: number) => strokes.find((s) => s.points[0]!.t - video.startedAt === ms);
+    const windowFor = new Map<string, WindowInfo | null>();
+    for (const note of annotations) {
+      const first = note.marks?.[0];
+      const w = (first ? strokeAt(first.startMs)?.window : null) ?? frontAt(note.frameMs);
+      windowFor.set(note.id, w ?? null);
+      if (w && !note.window) note.window = { app: w.app, title: w.title };
+    }
+    const front = laser.startWindow;
+    const mainWindow =
+      mostCommonBy(annotations.map((n) => n.window), (w) => `${w.app}|${w.title}`) ??
+      (front ? { app: front.app, title: front.title } : null);
+    const appName = mainWindow?.app ?? mostCommon(session.strokes.map((s) => s.app)) ?? laser.startApp;
+
+    // What was pressed during each note (and up to 3 s before it, since people talk after acting).
+    const spans = inputSpans(
+      session.inputs.map((e) => ({ ...e, ms: e.t - video.startedAt })),
+      {
+        endMs: video.durationMs,
+        hotkeys: [settings.hotkey, settings.cancelHotkey],
+        toPx: (x, y) => {
+          const d = screen.getDisplayNearestPoint({ x, y });
+          return { x: Math.round((x - d.bounds.x) * d.scaleFactor), y: Math.round((y - d.bounds.y) * d.scaleFactor) };
+        },
+      },
+    );
+    let previousEnd = -Infinity;
+    for (const note of annotations) {
+      note.input = describeInput(spans, Math.max(note.startMs - 3000, previousEnd), note.endMs) ?? undefined;
+      previousEnd = note.endMs;
+    }
+    if (settings.logInput) writeFileSync(join(session.dir, "input.md"), inputLogMarkdown(spans));
+
     await extractFrames(video.path, session.dir, annotations);
     step("frames extracted");
 
     writeJson(join(session.dir, "laser.json"), {
       videoStartedAt: video.startedAt,
-      displays: screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor })),
+      displays: displays.map((d) => ({ id: d.id, bounds: d.bounds, scaleFactor: d.scaleFactor })),
       strokes: session.strokes,
+      windows: session.windows,
     });
     writeJson(join(session.dir, "words.json"), { audioStartedAt: micAt, videoStartedAt: video.startedAt, words });
     const transcript = transcriptMarkdown(words, settings.replacements);
     writeFileSync(join(session.dir, "transcript.md"), transcript);
-    writeJson(join(session.dir, "session.json"), {
-      id: session.id,
-      app: appName,
-      startedAt: session.startedAt,
-      video,
-      micStartedAt: micAt,
-      annotations,
-    });
+    const writeSession = () =>
+      writeJson(join(session.dir, "session.json"), {
+        id: session.id,
+        app: appName,
+        window: mainWindow,
+        machine: hostname(),
+        startedAt: session.startedAt,
+        video,
+        micStartedAt: micAt,
+        annotations,
+      });
+    writeSession();
+
+    // A browser's tabs and address bar (sign-in codes, other tabs) are blurred in what's sent.
+    const blurFor = (note: Annotation): Box | null => {
+      const w = windowFor.get(note.id);
+      if (!w?.rect || !isBrowser(w.app) || process.platform !== "win32") return null;
+      const dip = screen.screenToDipRect(null, w.rect);
+      if (screen.getDisplayMatching(dip).id !== recorded.id) return null;
+      return browserBarsBox(dip, recorded.bounds);
+    };
+    // Each note's image is made while the review card is open; sending waits for it.
+    const sheets = buildSheets(video.path, session.dir, annotations, {
+      width: video.width || physical(recorded).width,
+      height: video.height || physical(recorded).height,
+      durationMs: video.durationMs,
+      blurFor,
+    })
+      .then(() => step("note images made"))
+      .catch((error) => console.error("[sheets]", error))
+      .then(writeSession);
 
     const sessionMp4 = join(session.dir, "session.mp4");
     const muxed =
       micAt !== null && session.audioBytes > 0
         ? muxAudio(video.path, audioPath, sessionMp4, micAt - video.startedAt)
-            .then(() => {
+            .then(async () => {
+              await sheets; // the note images are made from the silent video
               removeQuietly(video.path);
               return sessionMp4;
             })
@@ -659,9 +786,12 @@ async function stopWalkthrough(): Promise<void> {
       id: session.id,
       dir: session.dir,
       app: appName,
+      window: mainWindow,
+      startedAt: session.startedAt,
       durationMs: video.durationMs,
       videoPath: sessionMp4,
       muxed,
+      sheets,
       annotations,
     };
     const review: ReviewSession = {
@@ -696,8 +826,46 @@ function mostCommon<T>(values: Array<T | null | undefined>): T | null {
 
 // ── T3 ─────────────────────────────────────────────────────────────────────────────────
 
-/** Threads from every signed-in T3 server, newest first, each tagged with its device. */
-async function listThreads(): Promise<ThreadListResult> {
+/** The last listing, shown at once while a fresh one loads (empty projects before any listing). */
+function cachedThreads(): ThreadListResult {
+  const settings = getSettings();
+  const signedIn = anySignedIn();
+  return {
+    threads: settings.threadCache,
+    projects: signedIn ? settings.projectCache : [],
+    via: signedIn ? "mcp" : "cli",
+    signedIn,
+    lastThreadId: settings.lastThreadId,
+  };
+}
+
+let listing: Promise<ThreadListResult> | null = null;
+let listed: { at: number; result: ThreadListResult } | null = null;
+/** A listing this recent is reused instead of asking T3 again. */
+const LIST_FRESH_MS = 10_000;
+
+/**
+ * Threads from every signed-in T3 server, newest first. Calls that arrive together share one
+ * listing, and one finished in the last few seconds is reused (`fresh` skips that reuse).
+ */
+function listThreads(fresh = false): Promise<ThreadListResult> {
+  if (!fresh && listed && Date.now() - listed.at < LIST_FRESH_MS) {
+    return Promise.resolve({ ...listed.result, lastThreadId: getSettings().lastThreadId });
+  }
+  const t0 = Date.now();
+  listing ??= fetchThreads()
+    .then((result) => {
+      console.log(`[t3] listed ${result.threads.length} threads in ${Date.now() - t0} ms`);
+      if (!result.error) listed = { at: Date.now(), result };
+      return result;
+    })
+    .finally(() => {
+      listing = null;
+    });
+  return listing;
+}
+
+async function fetchThreads(): Promise<ThreadListResult> {
   const settings = getSettings();
   const servers = signedInServers();
   if (servers.length === 0) {
@@ -717,7 +885,7 @@ async function listThreads(): Promise<ThreadListResult> {
   if (threads.length === 0 && failed.length) {
     return { threads: settings.threadCache, via: "cli", signedIn: anySignedIn(), lastThreadId: settings.lastThreadId, error: failed.join("; ") };
   }
-  saveSettings({ threadCache: threads });
+  saveSettings({ threadCache: threads, projectCache: projects });
   return {
     threads,
     projects,
@@ -732,9 +900,12 @@ interface Deliverable {
   id: string;
   dir: string;
   app: string | null;
+  window?: { app: string | null; title: string | null } | null;
+  startedAt?: number;
   durationMs: number;
   videoPath: string;
   title: string | null;
+  test?: boolean;
 }
 
 /** Where an annotation goes: a thread, or a new thread made in a project when it is sent. */
@@ -745,54 +916,85 @@ interface Target {
   newThreadProjectId?: string;
 }
 
+/** T3 takes this many attachments per message. */
+const MAX_ATTACHMENTS = 8;
+/** At most this many video parts (50 MB each) go with one message; longer videos are made smaller. */
+const MAX_VIDEO_PARTS = 3;
+
 /**
- * Sends a walkthrough's notes (frames as images when signed in) to a T3 thread. A thread on
- * another device also gets the video and transcript, which only exist on this PC.
+ * Sends a walkthrough's notes to a T3 thread. Signed in, the message has one image per note
+ * (notes share images when there are more notes than fit), the video (in parts of up to 50 MB
+ * when it's long) and a zip with everything else: transcript, keys and clicks, full frames and
+ * the notes in full. Without a sign-in the text goes through the t3 command line and names the
+ * files' paths on this PC.
  */
 async function deliver(session: Deliverable, target: Target, notes: Annotation[]): Promise<SendResult> {
   const server = serverOf(target.serverUrl);
   const settings = getSettings();
-  const framesDir = join(session.dir, "frames");
-  const transcriptPath = join(session.dir, "transcript.md");
+  // Each note's picture: its image, or its frame for recordings made before note images.
+  const pictures = notes.flatMap((n) => {
+    const sheet = n.sheet ? join(session.dir, "sheets", n.sheet) : null;
+    const frame = n.frame ? join(session.dir, "frames", n.frame) : null;
+    const path = sheet && existsSync(sheet) ? sheet : frame && existsSync(frame) ? frame : null;
+    return path ? [{ id: n.id, path }] : [];
+  });
   const base = {
     title: session.title,
     durationMs: session.durationMs,
     app: session.app,
+    window: session.window ?? null,
+    machine: hostname(),
+    recordedAt: session.startedAt,
+    test: session.test,
     notes,
+    sheets: notes.some((n) => n.sheet),
+    dir: session.dir,
     videoPath: session.videoPath,
-    transcriptPath,
-    framesDir,
   };
+  type Extra = Pick<BriefInput, "images" | "video" | "videoTooBig">;
+  // The README in the zip says where each note and the video are in the message, so it's
+  // written per send.
+  const bundleFor = (extra: Extra) =>
+    makeBundle({
+      id: session.id,
+      dir: session.dir,
+      notes,
+      readme: (info) => bundleReadme({ ...base, ...extra, bundle: info }, info),
+    });
 
   if (server.signedIn) {
-    const files: Upload[] = [];
-    const attachedFiles: { video?: string; transcript?: string } = {};
-    if (!server.isLocal || (TEST && process.env.T3ANNOTATE_TEST_ATTACH_FILES === "1")) {
-      if (existsSync(transcriptPath)) {
-        attachedFiles.transcript = `annotation-${session.id}-transcript.md`;
-        files.push({ path: transcriptPath, name: attachedFiles.transcript, type: "file", mimeType: "text/markdown" });
-      }
-      if (existsSync(session.videoPath) && statSync(session.videoPath).size <= MAX_FILE_BYTES) {
-        attachedFiles.video = `annotation-${session.id}.mp4`;
-        files.push({ path: session.videoPath, name: attachedFiles.video, type: "file", mimeType: "video/mp4" });
-      }
-    }
-    // T3 takes 8 attachments per message; the files take their share first.
-    const withFrames = notes.filter((n) => n.frame && existsSync(join(framesDir, n.frame)));
-    const attached = withFrames.slice(0, Math.max(0, Math.min(8, settings.maxFrames) - files.length));
-    const images: Upload[] = attached.map((n, i) => ({
-      path: join(framesDir, n.frame!),
+    const maxImages = Math.min(settings.maxFrames, MAX_ATTACHMENTS - 2);
+    // Note images come first: the video gets the slots they leave, up to MAX_VIDEO_PARTS.
+    const videoSlots = Math.max(1, Math.min(MAX_VIDEO_PARTS, MAX_ATTACHMENTS - 1 - Math.min(maxImages, pictures.length)));
+    const prepared = await prepareVideo(session.videoPath, session.dir, session.durationMs, MAX_FILE_BYTES, videoSlots);
+    const parts = prepared?.parts ?? [];
+    const slots = Math.max(0, Math.min(settings.maxFrames, MAX_ATTACHMENTS - 1 - parts.length));
+    const packed = await packImages(session.dir, pictures, slots);
+    const labels = imageLabels(packed);
+    const images: Upload[] = packed.map((p, i) => ({
+      path: p.path,
       name: `annotation-${session.id}-${i + 1}.jpg`,
       type: "image",
       mimeType: "image/jpeg",
     }));
-    const message = brief({
-      ...base,
-      attached,
-      inlinePaths: false,
-      recordedOn: server.isLocal ? undefined : hostname(),
-      attachedFiles,
-    });
+    const videos: Upload[] = parts.map((p, i) => ({
+      path: p.path,
+      name: parts.length === 1 ? `annotation-${session.id}.mp4` : `annotation-${session.id}-video-${i + 1}.mp4`,
+      type: "file",
+      mimeType: "video/mp4",
+    }));
+    const video: VideoInfo | null = prepared
+      ? { kind: prepared.kind, parts: parts.map((p, i) => ({ name: videos[i]!.name, startMs: p.startMs, endMs: p.endMs })) }
+      : null;
+    const extra: Extra = { images: labels, video, videoTooBig: !prepared && existsSync(session.videoPath) };
+    const bundle = await bundleFor(extra);
+    const sendable = bundle && bundle.size <= MAX_FILE_BYTES ? bundle : null;
+    const zip: Upload[] = sendable
+      ? [{ path: sendable.path, name: sendable.info.name, type: "file", mimeType: "application/zip" }]
+      : [];
+    const info = bundle ? (sendable ? bundle.info : { ...bundle.info, path: bundle.path }) : null;
+    const message = brief({ ...base, ...extra, bundle: info });
+    const files = [...images, ...videos, ...zip];
     try {
       let sentTo = target;
       if (target.newThreadProjectId) {
@@ -800,18 +1002,21 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
           target.newThreadProjectId,
           session.title,
           message,
-          [...images, ...files],
+          files,
           `t3annotate-${session.id}-${target.newThreadProjectId}`,
         );
         sentTo = { ...target, threadId, newThreadProjectId: undefined };
       } else {
-        await server.sendWithFiles(target.threadId, message, [...images, ...files]);
+        await server.sendWithFiles(target.threadId, message, files);
       }
       saveSettings({ lastThreadId: sentTo.threadId });
       writeFileSync(join(session.dir, "brief.md"), message);
+      // The zip and video copies are made again for each send.
+      if (sendable) removeQuietly(sendable.path);
+      removeVideoCopies(session.dir, removeQuietly);
       markSent(session.dir, sentTo, notes, "mcp", session.title);
-      if (target.newThreadProjectId) void listThreads().then(notifyHome, () => {}); // learn its title
-      return { ok: true, via: "mcp", images: attached.length, threadId: sentTo.threadId };
+      if (target.newThreadProjectId) void listThreads(true).then(notifyHome, () => {}); // learn its title
+      return { ok: true, via: "mcp", images: images.length, threadId: sentTo.threadId };
     } catch (error) {
       if (!(error instanceof UnauthorizedError)) return { ok: false, error: errorText(error) };
       // Expired sign-in: fall through to the text-only CLI.
@@ -824,7 +1029,10 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
   if (!server.isLocal) {
     return { ok: false, error: `Sign in to ${serverLabel(server)} (Settings > Connect) to send there.` };
   }
-  const message = brief({ ...base, attached: [], inlinePaths: true });
+  // Text only: the note images are in the zip, which stays on this PC with the video.
+  const extra: Extra = { images: {}, video: null };
+  const bundle = await bundleFor(extra);
+  const message = brief({ ...base, ...extra, bundle: bundle ? { ...bundle.info, path: bundle.path } : null });
   try {
     await sendViaCli(target.threadId, message);
     saveSettings({ lastThreadId: target.threadId });
@@ -839,8 +1047,12 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
 async function send(request: SendRequest): Promise<SendResult> {
   const session = finished;
   if (!session || session.id !== request.sessionId) return { ok: false, error: "This annotation is no longer open." };
+  await session.sheets;
   const videoPath = await session.muxed;
-  return deliver({ ...session, videoPath, title: request.title }, request, request.annotations);
+  // The review card has the notes as they were when it opened; their images were made since.
+  const made = new Map(session.annotations.map((n) => [n.id, n]));
+  const notes = request.annotations.map((n) => ({ ...n, sheet: made.get(n.id)?.sheet ?? n.sheet }));
+  return deliver({ ...session, videoPath, title: request.title, test: request.test }, request, notes);
 }
 
 /** Sends an earlier walkthrough again, from History, with the notes as they were last sent. */
@@ -850,6 +1062,8 @@ async function resend(dir: string, target: Target): Promise<SendResult> {
     id?: string;
     title?: string | null;
     app?: string | null;
+    window?: { app: string | null; title: string | null } | null;
+    startedAt?: number;
     video?: { durationMs?: number };
     annotations?: Annotation[];
   };
@@ -864,6 +1078,8 @@ async function resend(dir: string, target: Target): Promise<SendResult> {
       id: meta.id ?? basename(dir),
       dir,
       app: meta.app ?? null,
+      window: meta.window ?? null,
+      startedAt: meta.startedAt,
       durationMs: meta.video?.durationMs ?? 0,
       videoPath,
       title: meta.title ?? null,
@@ -930,12 +1146,13 @@ function homeSettings(s: Settings): HomeSettings {
     laserColor: s.laserColor,
     laserWidth: s.laserWidth,
     includeUnpointed: s.includeUnpointed,
+    logInput: s.logInput,
     pillPosition: s.pillPosition,
     pillAnchor: s.pillAnchor,
     soundCues: s.soundCues,
     keepDays: s.keepDays,
     framerate: s.framerate,
-    maxFrames: s.maxFrames,
+    maxFrames: Math.min(s.maxFrames, MAX_ATTACHMENTS - 1),
     captureOutput: s.captureOutput,
     replacements: s.replacements,
     micDeviceId: s.micDeviceId,
@@ -1111,10 +1328,11 @@ function wireIpc(): void {
     target?.resolveMicStarted();
     if (live) setRecordingHint(live, `Microphone: ${message}`, 8000);
   });
+  ipcMain.handle("threads:cached", () => cachedThreads());
   ipcMain.handle("threads:list", () => listThreads());
   ipcMain.handle("t3:signIn", async () => {
     await signInToT3();
-    return listThreads();
+    return listThreads(true);
   });
   ipcMain.handle("session:send", (_e, request: SendRequest) => send(request));
   ipcMain.on("session:sent", (_e, thread: ThreadOption, images: number) => {
@@ -1175,7 +1393,7 @@ function wireIpc(): void {
   });
   ipcMain.handle("home:signIn", async (_e, mcpUrl?: string) => {
     await signInToT3(mcpUrl);
-    void listThreads(); // refresh the thread cache for the review card
+    void listThreads(true).catch(() => {}); // refresh the thread cache for the review card
     return overview();
   });
   // Which T3 Code server to use: "" for this PC, or another device's MCP URL (T3 Connect).
@@ -1193,13 +1411,16 @@ function wireIpc(): void {
     saveSettings({
       t3Servers: settings.t3Servers.filter((u) => u !== url),
       threadCache: settings.threadCache.filter((t) => t.serverUrl !== url),
+      projectCache: settings.projectCache.filter((p) => p.serverUrl !== url),
     });
+    listed = null;
     updateTray();
     return overview();
   });
   ipcMain.handle("home:signOut", (_e, mcpUrl?: string) => {
     if (mcpUrl) t3For(mcpUrl).signOut();
     else for (const server of t3Servers()) server.signOut();
+    listed = null;
     updateTray();
     return overview();
   });

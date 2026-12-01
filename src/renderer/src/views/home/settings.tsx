@@ -332,6 +332,11 @@ export function CaptureSettings({ api }: { api: HomeApi }) {
           description="Things you say while not pointing become their own notes, with a frame from that moment."
           control={<Switch checked={s.includeUnpointed} onCheckedChange={(includeUnpointed) => void set({ includeUnpointed })} />}
         />
+        <SettingsRow
+          title="Keys and clicks"
+          description="Each note says which keys and mouse buttons you pressed. Typing is counted, never spelled out."
+          control={<Switch checked={s.logInput} onCheckedChange={(logInput) => void set({ logInput })} />}
+        />
       </SettingsSection>
 
       <SettingsSection title="Saved recordings" description="Each annotation keeps its video, frames and transcript on this PC.">
@@ -581,8 +586,8 @@ export function T3Settings({ api }: { api: HomeApi }) {
       <SettingsSection title="Sending">
         <SettingsRow
           title="Images per message"
-          description="Frames attached to one T3 message. T3 accepts up to 8."
-          control={<NumberSetting value={s.maxFrames} min={1} max={8} step={1} unit="images" onCommit={(maxFrames) => void set({ maxFrames })} />}
+          description="Note images attached to one T3 message, one per note. With more notes, they share images. The video and the zip with everything else take the rest of T3's 8."
+          control={<NumberSetting value={s.maxFrames} min={1} max={7} step={1} unit="images" onCommit={(maxFrames) => void set({ maxFrames })} />}
         />
       </SettingsSection>
     </Page>
@@ -643,23 +648,20 @@ function DeviceRow({
               {waiting ? "Waiting for browser…" : "Sign in"}
             </Button>
           )}
-          {/* Same slot on every row, so the sign-in buttons line up. */}
-          <span className="flex w-8 justify-end">
-            {!server.local ? (
-              <Menu>
-                <MenuTrigger
-                  render={<Button size="icon-sm" variant="ghost-muted" aria-label={`More for ${server.label}`} disabled={busy !== null} />}
-                >
-                  <EllipsisIcon />
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  <MenuItem variant="destructive" onClick={() => onRemove(false)}>
-                    <Trash2Icon /> Remove device
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            ) : null}
-          </span>
+          {!server.local ? (
+            <Menu>
+              <MenuTrigger
+                render={<Button size="icon-sm" variant="ghost-muted" aria-label={`More for ${server.label}`} disabled={busy !== null} />}
+              >
+                <EllipsisIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem variant="destructive" onClick={() => onRemove(false)}>
+                  <Trash2Icon /> Remove device
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : null}
         </>
       }
     >

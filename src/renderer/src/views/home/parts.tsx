@@ -91,8 +91,8 @@ export function SettingsRow({
         <div className="flex min-w-0 flex-1 items-start gap-3">
           {icon ? <div className="mt-0.5 shrink-0 text-muted-foreground [&_svg]:size-4">{icon}</div> : null}
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex min-h-5 items-center gap-1.5">
-              <h3 className="text-sm font-medium text-foreground">{title}</h3>
+            <div className="flex min-h-5 min-w-0 items-center gap-1.5">
+              <h3 className="min-w-0 text-sm font-medium text-foreground">{title}</h3>
             </div>
             {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
           </div>

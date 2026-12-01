@@ -114,7 +114,8 @@ export function Overlay() {
     const offLaser = window.t3annotate.on("laser", (raw) => {
       const e = raw as OverlayLaserEvent;
       if (e.type === "down") {
-        for (const s of strokes) if (s.releasedAt === null) s.releasedAt = performance.now();
+        // A new stroke clears the fading ones, so each note's picture shows only its own stroke.
+        strokes.length = 0;
         strokes.push({ points: [{ x: e.x, y: e.y }], releasedAt: null });
       } else {
         const s = strokes.at(-1);

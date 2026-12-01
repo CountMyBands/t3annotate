@@ -250,12 +250,19 @@ export function HistoryPage({ api }: { api: HomeApi }) {
   const [threads, setThreads] = useState<ThreadListResult | null>(null);
   useEffect(() => {
     let cancelled = false;
+    let fresh = false;
+    void window.t3annotate.invoke("threads:cached").then((r) => {
+      if (!cancelled && !fresh) setThreads(r as ThreadListResult);
+    });
     const load = async (attempt: number) => {
       const r = (await window.t3annotate.invoke("threads:list")) as ThreadListResult;
       if (cancelled) return;
       // T3 can be busy right after a walkthrough; try once more before giving up.
       if (r.threads.length === 0 && r.error && attempt === 0) setTimeout(() => void load(1), 2000);
-      else setThreads(r);
+      else {
+        fresh = true;
+        setThreads(r);
+      }
     };
     void load(0);
     return () => {
