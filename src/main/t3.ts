@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join, normalize } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
@@ -384,7 +384,7 @@ export class T3 {
     writeAuth(this.origin, null);
   }
 
-  private async call<T>(name: string, args: Record<string, unknown>): Promise<T> {
+  private async call<T>(name: string, args: Record<string, unknown>, retried = false): Promise<T> {
     const client = await this.connect();
     let result;
     try {
@@ -394,6 +394,12 @@ export class T3 {
         this.client = null;
         new Provider(this.origin, "", () => {}).invalidateCredentials("tokens");
         throw new UnauthorizedError("T3 sign-in expired.");
+      }
+      // T3 Code restarted and forgot this connection. The call never ran, so reconnect and retry once.
+      if (!retried && isStaleSession(error)) {
+        if (this.client === client) this.client = null;
+        void client.close().catch(() => {});
+        return this.call(name, args, true);
       }
       throw error;
     }
@@ -533,6 +539,16 @@ export class T3 {
     });
     return launched.threadId;
   }
+}
+
+/**
+ * True when T3 Code turned a call away without running it: a 404 means the server no longer knows
+ * the MCP session (it restarted), and a refused connection means nothing was listening yet.
+ */
+export function isStaleSession(error: unknown): boolean {
+  if (error instanceof StreamableHTTPError && error.code === 404) return true;
+  const cause = (error as { cause?: { code?: string } } | null)?.cause;
+  return cause?.code === "ECONNREFUSED";
 }
 
 /** Text-only fallback through the T3 CLI (`t3 thread send <id> -`, message on stdin). */
