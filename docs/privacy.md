@@ -18,7 +18,7 @@ Recordings stay until you delete them (History, or Settings > Capture & laser > 
 
 ## Sent over the network
 
-- **To your T3 Code server** (normally on the same PC, or another device you picked a thread on): for each annotation you send, the message, the note images, the video with your voice (in parts of up to 50 MB, or a smaller copy when it's longer than three parts) and a zip with the rest of the recording: the transcript, the keys and clicks log, every frame, the laser strokes and the windows that were in front. The message names this PC, when it was recorded and the program and title of the window you pointed at. Also requests to list your projects and threads.
+- **To your T3 Code server** (normally on the same PC, or another device you picked a thread on): for each annotation you send, the message, the video with your voice (in parts of up to 50 MB, or a smaller copy when it's longer than three parts) and a zip with the rest of the recording: the note images, the transcript, the keys and clicks log, every frame, the laser strokes and the windows that were in front. The message names this PC, when it was recorded and the program and title of the window you pointed at. Also requests to list your projects and threads.
 
 ## While recording
 

@@ -31,8 +31,6 @@ export interface Settings {
   /** Recordings older than this are deleted at startup; 0 keeps them forever. */
   keepDays: number;
   framerate: number;
-  /** Most frames attached to one message; T3 accepts up to 8 attachments per send. */
-  maxFrames: number;
   lastThreadId: string | null;
   /** Threads from the last successful listing, shown when T3 can't be reached. */
   threadCache: ThreadOption[];
@@ -65,7 +63,6 @@ const DEFAULTS: Settings = {
   soundCues: false,
   keepDays: 0,
   framerate: 30,
-  maxFrames: 7,
   lastThreadId: null,
   threadCache: [],
   projectCache: [],

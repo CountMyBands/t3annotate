@@ -104,7 +104,6 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
   };
 
   const thread = picked;
-  const images = Math.min(8, notes.filter((n) => n.frame).length);
   const canSend = !!thread && !sending;
 
   const send = useCallback(async () => {
@@ -125,7 +124,7 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
     const sentTo = thread.newThread
       ? { ...thread, id: result.threadId ?? thread.id, title: `New thread in ${thread.projectTitle}`, newThread: false }
       : thread;
-    if (result.ok) window.t3annotate.send("session:sent", sentTo, result.images ?? 0);
+    if (result.ok) window.t3annotate.send("session:sent", sentTo);
     else setError(result.error ?? "Sending failed.");
   }, [thread, sending, session.id, notes, title, test]);
 
@@ -218,11 +217,6 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
                 {notes.length} {notes.length === 1 ? "note" : "notes"}
                 <span className="font-normal text-muted-foreground"> · {fmt(session.durationMs)}</span>
               </span>
-              {threads?.signedIn && images > 0 ? (
-                <span className="text-xs text-muted-foreground">
-                  {images} {images === 1 ? "image" : "images"}
-                </span>
-              ) : null}
               {/* Collapsed, the frames still show what you pointed at. */}
               <span className="ms-auto flex items-center gap-1">
                 {notes
@@ -286,8 +280,8 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
           <div className="flex items-center gap-2 rounded-lg bg-info/8 px-3 py-2 text-xs text-info-foreground dark:bg-info/16">
             <span className="min-w-0 flex-1">
               {threads.threads.length === 0
-                ? "Sign in to T3 to list your threads and attach the frames as images."
-                : "Not signed in to T3, so frames go as file paths instead of images"}
+                ? "Sign in to T3 to list your threads and attach the recording."
+                : "Not signed in to T3, so the message names the recording's files on this PC instead of attaching them"}
             </span>
             <Button size="xs" variant="outline" onClick={() => void signIn()} disabled={signingIn}>
               {signingIn ? <Spinner size="sm" /> : <LogInIcon />}

@@ -199,77 +199,6 @@ export async function buildSheets(
   await Promise.all([work(), work(), work()]);
 }
 
-/** One attached image: its file, and the notes it shows, top to bottom. */
-export interface PackedImage {
-  path: string;
-  notes: string[];
-}
-
-/** How many notes share each image so they all fit in `slots` images. */
-export function notesPerImage(count: number, slots: number): number {
-  return slots <= 0 ? 0 : Math.max(1, Math.ceil(count / slots));
-}
-
-/**
- * The images to attach for these notes, at most `slots` of them. When there are more notes than
- * slots, neighbouring notes' images are stacked into one.
- */
-export async function packImages(
-  dir: string,
-  notes: Array<{ id: string; path: string }>,
-  slots: number,
-): Promise<PackedImage[]> {
-  const per = notesPerImage(notes.length, slots);
-  if (per === 0) return [];
-  if (per === 1) return notes.map((n) => ({ path: n.path, notes: [n.id] }));
-  const out: PackedImage[] = [];
-  for (let i = 0; i < notes.length; i += per) {
-    const group = notes.slice(i, i + per);
-    if (group.length === 1) {
-      out.push({ path: group[0]!.path, notes: [group[0]!.id] });
-      continue;
-    }
-    const path = join(dir, "sheets", `pack-${group.map((g) => g.id).join("-")}.jpg`);
-    const args = ["-hide_banner", "-y"];
-    for (const g of group) args.push("-i", g.path);
-    // Images can be different widths (old frames, new sheets): scale each to one width first.
-    const scaled = group.map((_, k) => `[${k}:v]scale=${SHEET_WIDTH}:-2[p${k}]`).join(";");
-    args.push(
-      "-filter_complex",
-      `${scaled};${group.map((_, k) => `[p${k}]`).join("")}vstack=inputs=${group.length}[out]`,
-      "-map",
-      "[out]",
-      "-frames:v",
-      "1",
-      "-q:v",
-      "3",
-      path,
-    );
-    try {
-      await run(ffmpegPath(), args);
-      out.push({ path, notes: group.map((g) => g.id) });
-    } catch (error) {
-      console.error("[pack]", error);
-      // Stacking failed: send as many single images as fit.
-      for (const g of group) out.push({ path: g.path, notes: [g.id] });
-    }
-  }
-  return out.slice(0, slots);
-}
-
-/** "image 3", or "image 3 (top)" when notes share it. */
-export function imageLabels(images: PackedImage[]): Record<string, string> {
-  const labels: Record<string, string> = {};
-  images.forEach((img, i) => {
-    const parts =
-      img.notes.length === 2 ? ["top", "bottom"] : img.notes.length === 3 ? ["top", "middle", "bottom"] : img.notes.map((_, k) => `part ${k + 1} of ${img.notes.length}`);
-    img.notes.forEach((id, k) => {
-      labels[id] = img.notes.length === 1 ? `image ${i + 1}` : `image ${i + 1} (${parts[k]})`;
-    });
-  });
-  return labels;
-}
-
 /** Puts the mic audio into the screen video at the measured offset (audio start − video start). */
 export async function muxAudio(video: string, audio: string, out: string, offsetMs: number): Promise<void> {
   const audioInput =
@@ -425,8 +354,6 @@ export interface BriefInput {
   /** Marked as a test in the review card. */
   test?: boolean;
   notes: Annotation[];
-  /** Where each note's picture is in the message, by note id: "image 2" or "image 2 (top)". */
-  images: Record<string, string>;
   /** The pictures are note images (sheets), so the message explains their layout. */
   sheets?: boolean;
   /** The zip with everything but the video, or null when it couldn't be made. */
@@ -564,7 +491,7 @@ export function brief(input: BriefInput): string {
   if (b) {
     const zip = b.path ? `${b.path} on ${machine}` : `the attached ${b.name}`;
     steps.push(`Unzip ${zip} (\`unzip ${b.name}\`, or \`Expand-Archive ${b.name}\` in PowerShell).`);
-    steps.push(`Read ${b.folder}/README.md: every note, ${b.path ? "its picture" : "which attached image shows it"}, and what each other file is.`);
+    steps.push(`Read ${b.folder}/README.md: every note, its picture, and what each other file is.`);
   } else {
     steps.push(`Open ${input.dir} on ${machine}: transcript.md has what was said and frames/ a picture for each note.`);
   }
@@ -586,7 +513,6 @@ export function bundleReadme(input: BriefInput, bundle: BundleInfo): string {
     if (note.input) out.push(`- Pressed: ${note.input}`);
     const files = bundle.files[note.id] ?? {};
     const pictures = [
-      input.images[note.id] ? `${input.images[note.id]} in the message` : null,
       files.image ?? null,
       files.frame ? `whole screen ${files.frame}` : null,
     ].filter(Boolean);

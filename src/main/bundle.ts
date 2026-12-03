@@ -1,4 +1,4 @@
-// What goes with a message besides the note images: a zip with everything about the recording,
+// What goes with a message: a zip with everything about the recording, note images included,
 // and the video beside it, cut into parts when it's over T3's per-file limit.
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";

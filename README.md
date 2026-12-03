@@ -26,8 +26,8 @@ It was built for playtesting games: walk through your game, circle the health ba
 
 - **A laser that stays out of the way.** A glowing trail follows your cursor while you hold the trigger and fades when you let go. Your game keeps every other click.
 - **Your words, matched to what you pointed at.** Speech is transcribed on your PC with Parakeet, with a timestamp on every word, so each circle gets the sentence you said while drawing it.
-- **Real screenshots in the thread.** Each note arrives as an image attachment: the moment you pointed, a zoom on what you circled and a strip of frames across the note.
-- **The whole recording goes too.** The video is attached (in parts of up to 50 MB when it's long), and the transcript, keys and clicks and every full-size frame come in a zip, so an agent on any device has everything.
+- **A picture for every note.** Each note gets an image: the moment you pointed, a zoom on what you circled and a strip of frames across the note.
+- **The whole recording goes too.** The video is attached (in parts of up to 50 MB when it's long), and the note images, transcript, keys and clicks and every full-size frame come in a zip, so an agent on any device has everything.
 - **Only goes where you send it.** Recording, transcription and storage are local. The message and its zip go to the T3 Code server the thread is on.
 - **Out of the frame.** While recording, the pill is hidden from screen capture, so it never covers what you're showing. Drag it anywhere; it stays where you leave it.
 - **Configurable.** Shortcuts and the laser trigger take any key or mouse button; hold-to-draw or click-to-toggle; fade, colour, thickness and more.
@@ -39,7 +39,7 @@ It was built for playtesting games: walk through your game, circle the health ba
 1. Download `T3-Annotate-<version>-x64.exe` from the [latest release](https://github.com/CountMyBands/t3annotate/releases/latest) and run it.
 2. On first launch T3 Annotate sets itself up: it downloads the speech model (about 740 MB) and, if you don't already have ffmpeg, a copy of ffmpeg for screen recording. Home shows the progress; there's nothing to click.
 3. Open **T3 Code** in the sidebar and **Sign in**. T3 Annotate copies a one-time sign-in code to your clipboard in case the page asks for it. Choose **Full access** and approve.
-4. Threads on another computer? On the **T3 Code** page, **Add a device** with the MCP URL from T3 Code on that computer (Settings > Sharing & access > Use T3 Code in another app), then **Sign in** to it through T3 Connect. Threads from every signed-in device show in one picker, and annotations go to the device the thread is on, images included.
+4. Threads on another computer? On the **T3 Code** page, **Add a device** with the MCP URL from T3 Code on that computer (Settings > Sharing & access > Use T3 Code in another app), then **Sign in** to it through T3 Connect. Threads from every signed-in device show in one picker, and annotations go to the device the thread is on, video and zip included.
 
 T3 Annotate updates itself: when a new version is out, the button in the bottom-left corner downloads it, then restarts to install.
 

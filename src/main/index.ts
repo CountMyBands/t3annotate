@@ -55,9 +55,7 @@ import {
   buildSheets,
   bundleReadme,
   extractFrames,
-  imageLabels,
   muxAudio,
-  packImages,
   pcmStats,
   removeQuietly,
   transcriptMarkdown,
@@ -922,22 +920,13 @@ const MAX_ATTACHMENTS = 8;
 const MAX_VIDEO_PARTS = 3;
 
 /**
- * Sends a walkthrough's notes to a T3 thread. Signed in, the message has one image per note
- * (notes share images when there are more notes than fit), the video (in parts of up to 50 MB
- * when it's long) and a zip with everything else: transcript, keys and clicks, full frames and
- * the notes in full. Without a sign-in the text goes through the t3 command line and names the
- * files' paths on this PC.
+ * Sends a walkthrough's notes to a T3 thread. Signed in, the message has the video (in parts of
+ * up to 50 MB when it's long) and a zip with everything else: the note images, transcript, keys
+ * and clicks, full frames and the notes in full. Without a sign-in the text goes through the t3
+ * command line and names the files' paths on this PC.
  */
 async function deliver(session: Deliverable, target: Target, notes: Annotation[]): Promise<SendResult> {
   const server = serverOf(target.serverUrl);
-  const settings = getSettings();
-  // Each note's picture: its image, or its frame for recordings made before note images.
-  const pictures = notes.flatMap((n) => {
-    const sheet = n.sheet ? join(session.dir, "sheets", n.sheet) : null;
-    const frame = n.frame ? join(session.dir, "frames", n.frame) : null;
-    const path = sheet && existsSync(sheet) ? sheet : frame && existsSync(frame) ? frame : null;
-    return path ? [{ id: n.id, path }] : [];
-  });
   const base = {
     title: session.title,
     durationMs: session.durationMs,
@@ -951,9 +940,8 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     dir: session.dir,
     videoPath: session.videoPath,
   };
-  type Extra = Pick<BriefInput, "images" | "video" | "videoTooBig">;
-  // The README in the zip says where each note and the video are in the message, so it's
-  // written per send.
+  type Extra = Pick<BriefInput, "video" | "videoTooBig">;
+  // The README in the zip says where the video is in the message, so it's written per send.
   const bundleFor = (extra: Extra) =>
     makeBundle({
       id: session.id,
@@ -963,20 +951,10 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     });
 
   if (server.signedIn) {
-    const maxImages = Math.min(settings.maxFrames, MAX_ATTACHMENTS - 2);
-    // Note images come first: the video gets the slots they leave, up to MAX_VIDEO_PARTS.
-    const videoSlots = Math.max(1, Math.min(MAX_VIDEO_PARTS, MAX_ATTACHMENTS - 1 - Math.min(maxImages, pictures.length)));
+    // The note images are in the zip, so the video can have every slot but the zip's.
+    const videoSlots = Math.min(MAX_VIDEO_PARTS, MAX_ATTACHMENTS - 1);
     const prepared = await prepareVideo(session.videoPath, session.dir, session.durationMs, MAX_FILE_BYTES, videoSlots);
     const parts = prepared?.parts ?? [];
-    const slots = Math.max(0, Math.min(settings.maxFrames, MAX_ATTACHMENTS - 1 - parts.length));
-    const packed = await packImages(session.dir, pictures, slots);
-    const labels = imageLabels(packed);
-    const images: Upload[] = packed.map((p, i) => ({
-      path: p.path,
-      name: `annotation-${session.id}-${i + 1}.jpg`,
-      type: "image",
-      mimeType: "image/jpeg",
-    }));
     const videos: Upload[] = parts.map((p, i) => ({
       path: p.path,
       name: parts.length === 1 ? `annotation-${session.id}.mp4` : `annotation-${session.id}-video-${i + 1}.mp4`,
@@ -986,7 +964,7 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     const video: VideoInfo | null = prepared
       ? { kind: prepared.kind, parts: parts.map((p, i) => ({ name: videos[i]!.name, startMs: p.startMs, endMs: p.endMs })) }
       : null;
-    const extra: Extra = { images: labels, video, videoTooBig: !prepared && existsSync(session.videoPath) };
+    const extra: Extra = { video, videoTooBig: !prepared && existsSync(session.videoPath) };
     const bundle = await bundleFor(extra);
     const sendable = bundle && bundle.size <= MAX_FILE_BYTES ? bundle : null;
     const zip: Upload[] = sendable
@@ -994,7 +972,7 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
       : [];
     const info = bundle ? (sendable ? bundle.info : { ...bundle.info, path: bundle.path }) : null;
     const message = brief({ ...base, ...extra, bundle: info });
-    const files = [...images, ...videos, ...zip];
+    const files = [...videos, ...zip];
     try {
       let sentTo = target;
       if (target.newThreadProjectId) {
@@ -1016,7 +994,7 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
       removeVideoCopies(session.dir, removeQuietly);
       markSent(session.dir, sentTo, notes, "mcp", session.title);
       if (target.newThreadProjectId) void listThreads(true).then(notifyHome, () => {}); // learn its title
-      return { ok: true, via: "mcp", images: images.length, threadId: sentTo.threadId };
+      return { ok: true, via: "mcp", threadId: sentTo.threadId };
     } catch (error) {
       if (!(error instanceof UnauthorizedError)) return { ok: false, error: errorText(error) };
       // Expired sign-in: fall through to the text-only CLI.
@@ -1029,8 +1007,8 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
   if (!server.isLocal) {
     return { ok: false, error: `Sign in to ${serverLabel(server)} (Settings > Connect) to send there.` };
   }
-  // Text only: the note images are in the zip, which stays on this PC with the video.
-  const extra: Extra = { images: {}, video: null };
+  // Text only: the zip stays on this PC with the video.
+  const extra: Extra = { video: null };
   const bundle = await bundleFor(extra);
   const message = brief({ ...base, ...extra, bundle: bundle ? { ...bundle.info, path: bundle.path } : null });
   try {
@@ -1038,7 +1016,7 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     saveSettings({ lastThreadId: target.threadId });
     writeFileSync(join(session.dir, "brief.md"), message);
     markSent(session.dir, target, notes, "cli", session.title);
-    return { ok: true, via: "cli", images: 0, threadId: target.threadId };
+    return { ok: true, via: "cli", threadId: target.threadId };
   } catch (error) {
     return { ok: false, error: errorText(error) };
   }
@@ -1152,7 +1130,6 @@ function homeSettings(s: Settings): HomeSettings {
     soundCues: s.soundCues,
     keepDays: s.keepDays,
     framerate: s.framerate,
-    maxFrames: Math.min(s.maxFrames, MAX_ATTACHMENTS - 1),
     captureOutput: s.captureOutput,
     replacements: s.replacements,
     micDeviceId: s.micDeviceId,
@@ -1335,9 +1312,9 @@ function wireIpc(): void {
     return listThreads(true);
   });
   ipcMain.handle("session:send", (_e, request: SendRequest) => send(request));
-  ipcMain.on("session:sent", (_e, thread: ThreadOption, images: number) => {
+  ipcMain.on("session:sent", (_e, thread: ThreadOption) => {
     pillSize = { width: 360, height: 64 };
-    setPill({ phase: "sent", thread, images });
+    setPill({ phase: "sent", thread });
     setTimeout(() => {
       if (pillState.phase === "sent") setPill({ phase: "hidden" });
     }, 2600);

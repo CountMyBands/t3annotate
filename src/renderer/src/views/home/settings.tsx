@@ -582,14 +582,6 @@ export function T3Settings({ api }: { api: HomeApi }) {
           {error?.key === "add" ? <Notice tone="error">{error.message}</Notice> : null}
         </div>
       </SettingsSection>
-
-      <SettingsSection title="Sending">
-        <SettingsRow
-          title="Images per message"
-          description="Note images attached to one T3 message, one per note. With more notes, they share images. The video and the zip with everything else take the rest of T3's 8."
-          control={<NumberSetting value={s.maxFrames} min={1} max={7} step={1} unit="images" onCommit={(maxFrames) => void set({ maxFrames })} />}
-        />
-      </SettingsSection>
     </Page>
   );
 }

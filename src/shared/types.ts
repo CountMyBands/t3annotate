@@ -150,7 +150,7 @@ export type PillState =
   | { phase: "recording"; startedAt: number; hint?: string; laserHint: string; finishKeys: string }
   | { phase: "transcribing"; detail: string }
   | { phase: "review"; session: ReviewSession }
-  | { phase: "sent"; thread: ThreadOption; images: number }
+  | { phase: "sent"; thread: ThreadOption }
   | { phase: "error"; message: string };
 
 export interface SendRequest {
@@ -171,7 +171,6 @@ export interface SendRequest {
 export interface SendResult {
   ok: boolean;
   via?: "mcp" | "cli";
-  images?: number;
   /** The thread it went to (a new thread's id when one was made). */
   threadId?: string;
   error?: string;
@@ -224,7 +223,6 @@ export interface HomeSettings {
   soundCues: boolean;
   keepDays: number;
   framerate: number;
-  maxFrames: number;
   captureOutput: number;
   replacements: Record<string, string>;
   micDeviceId: string | null;

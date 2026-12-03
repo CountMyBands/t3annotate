@@ -3,9 +3,7 @@ import {
   brief,
   formatWhen,
   bundleReadme,
-  imageLabels,
   markPixels,
-  notesPerImage,
   stripTimes,
   zoomRect,
   type BriefInput,
@@ -40,7 +38,6 @@ const base: BriefInput = {
   machine: "GAMING-PC",
   recordedAt: new Date(2026, 10, 30, 15, 45).getTime(),
   notes: [note],
-  images: { g1: "image 1" },
   sheets: true,
   bundle,
   video: { kind: "full", parts: [{ name: "annotation-x.mp4", startMs: 0, endMs: 13000 }] },
@@ -57,7 +54,7 @@ describe("brief", () => {
         `Recorded with T3 Annotate on GAMING-PC, ${formatWhen(base.recordedAt!)}: the person pointed at their screen with a laser and talked through 1 note, each something for you to look at or change.`,
         "",
         "1. Unzip the attached annotation-x.zip (`unzip annotation-x.zip`, or `Expand-Archive annotation-x.zip` in PowerShell).",
-        "2. Read annotation-x/README.md: every note, which attached image shows it, and what each other file is.",
+        "2. Read annotation-x/README.md: every note, its picture, and what each other file is.",
         "3. Work through the notes in order. When one isn't clear from its picture, check the video (annotation-x.mp4, attached) and the other files.",
       ].join("\n"),
     );
@@ -99,7 +96,7 @@ describe("README in the zip", () => {
     const text = bundleReadme(base, bundle);
     expect(text).toContain('### 1. [0:02–0:06] "circle this"  (laser, centre: x 768–960, y 432–540 of 1920×1080)');
     expect(text).toContain("- Pressed: left click at 812,440 (0:02.4)");
-    expect(text).toContain("- Picture: image 1 in the message, images/01.jpg, whole screen frames/01.jpg");
+    expect(text).toContain("- Picture: images/01.jpg, whole screen frames/01.jpg");
     // Same window as the header: not repeated.
     expect(text).not.toContain("- Window:");
     expect(text).not.toContain("- README.md");
@@ -133,20 +130,6 @@ describe("README in the zip", () => {
 });
 
 describe("images", () => {
-  it("fits every note: one image each, or stacked when there are more notes than slots", () => {
-    expect(notesPerImage(6, 8)).toBe(1);
-    expect(notesPerImage(13, 7)).toBe(2);
-    expect(notesPerImage(20, 7)).toBe(3);
-  });
-
-  it("labels stacked images by position", () => {
-    expect(imageLabels([{ path: "a", notes: ["g1", "g2"] }, { path: "b", notes: ["s1"] }])).toEqual({
-      g1: "image 1 (top)",
-      g2: "image 1 (bottom)",
-      s1: "image 2",
-    });
-  });
-
   it("zooms on a stroke with room around it, inside the screen", () => {
     const r = zoomRect({ x0: 0.95, y0: 0.95, x1: 0.99, y1: 0.99 }, 1920, 1080);
     expect(r.w / r.h).toBeCloseTo(16 / 9, 1);

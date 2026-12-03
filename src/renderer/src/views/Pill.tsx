@@ -169,11 +169,6 @@ function PillSurface({ state, levels, device }: { state: PillState; levels: numb
           <span className="shrink-0">Sent to</span>
           <ProjectIcon thread={state.thread} />
           <span className="truncate font-medium">{state.thread.title}</span>
-          {state.images > 0 ? (
-            <span className="shrink-0 text-muted-foreground">
-              · {state.images} {state.images === 1 ? "image" : "images"}
-            </span>
-          ) : null}
         </span>
       </div>
     );
