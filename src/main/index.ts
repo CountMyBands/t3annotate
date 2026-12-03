@@ -322,6 +322,8 @@ function endPillDrag(): void {
 
 function setPill(state: PillState): void {
   pillState = state;
+  // First, so hiding the pill (a cancelled recording) puts the tray back too.
+  updateTray();
   if (!pill || pill.isDestroyed()) return;
   pill.webContents.send("pill:state", state);
   if (state.phase === "hidden") {
@@ -344,7 +346,6 @@ function setPill(state: PillState): void {
     pill.focus();
     pill.moveTop();
   }
-  updateTray();
 }
 
 // ── Walkthrough session ────────────────────────────────────────────────────────────────
