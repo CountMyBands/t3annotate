@@ -351,8 +351,6 @@ export interface BriefInput {
   /** The PC that recorded it, and when. */
   machine?: string;
   recordedAt?: number;
-  /** Marked as a test in the review card. */
-  test?: boolean;
   notes: Annotation[];
   /** The pictures are note images (sheets), so the message explains their layout. */
   sheets?: boolean;
@@ -499,7 +497,6 @@ export function brief(input: BriefInput): string {
   steps.push(`Work through the notes in order. When one isn't clear from its picture, check ${check} and the other files.`);
 
   const lines = [header, "", intro, "", ...steps.map((s, i) => `${i + 1}. ${s}`)];
-  if (input.test) lines.push("", "TEST ONLY: this was sent to try T3 Annotate. Don't change anything. Say what you would do and what was unclear.");
   return lines.join("\n");
 }
 

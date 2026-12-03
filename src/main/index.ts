@@ -904,7 +904,6 @@ interface Deliverable {
   durationMs: number;
   videoPath: string;
   title: string | null;
-  test?: boolean;
 }
 
 /** Where an annotation goes: a thread, or a new thread made in a project when it is sent. */
@@ -935,7 +934,6 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     window: session.window ?? null,
     machine: hostname(),
     recordedAt: session.startedAt,
-    test: session.test,
     notes,
     sheets: notes.some((n) => n.sheet),
     dir: session.dir,
@@ -1031,7 +1029,7 @@ async function send(request: SendRequest): Promise<SendResult> {
   // The review card has the notes as they were when it opened; their images were made since.
   const made = new Map(session.annotations.map((n) => [n.id, n]));
   const notes = request.annotations.map((n) => ({ ...n, sheet: made.get(n.id)?.sheet ?? n.sheet }));
-  return deliver({ ...session, videoPath, title: request.title, test: request.test }, request, notes);
+  return deliver({ ...session, videoPath, title: request.title }, request, notes);
 }
 
 /** Sends an earlier walkthrough again, from History, with the notes as they were last sent. */

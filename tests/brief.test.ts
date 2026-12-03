@@ -84,11 +84,6 @@ describe("brief", () => {
   it("points at the folder when there's no zip", () => {
     expect(brief({ ...base, video: null, bundle: null })).toContain("1. Open C:\\rec on GAMING-PC");
   });
-
-  it("says when it's a test", () => {
-    expect(brief({ ...base, test: true })).toContain("TEST ONLY");
-    expect(brief(base)).not.toContain("TEST ONLY");
-  });
 });
 
 describe("README in the zip", () => {

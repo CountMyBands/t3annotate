@@ -164,8 +164,6 @@ export interface SendRequest {
   /** The name typed over "New annotation", if any. */
   title: string | null;
   annotations: Annotation[];
-  /** Marked as a test in the review card: the message tells the agent not to act on it. */
-  test?: boolean;
 }
 
 export interface SendResult {
