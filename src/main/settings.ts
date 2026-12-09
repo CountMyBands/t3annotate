@@ -42,6 +42,11 @@ export interface Settings {
   replacements: Record<string, string>;
   /** MCP URLs of other devices' T3 Code, reached through T3 Connect (besides this PC's). */
   t3Servers: string[];
+  /**
+   * Machines linked to T3 Code on this PC (Settings > Labs > Linked environments), from the last
+   * look, with the MCP URL that answered. They sign in through the link, with no browser.
+   */
+  linkedServers: Array<{ environmentId: string; mcpUrl: string; label: string }>;
   /** Microphone deviceId from the home window; null = Windows default. */
   micDeviceId: string | null;
   micLabel: string | null;
@@ -71,6 +76,7 @@ const DEFAULTS: Settings = {
   micDeviceId: null,
   micLabel: null,
   t3Servers: [],
+  linkedServers: [],
 };
 
 let cached: Settings | null = null;

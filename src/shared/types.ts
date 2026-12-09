@@ -234,7 +234,15 @@ export interface Overview {
   settings: HomeSettings;
   t3: {
     signedIn: boolean;
-    servers: Array<{ mcpUrl: string; label: string; local: boolean; signedIn: boolean; signedInAt: number | null }>;
+    servers: Array<{
+      mcpUrl: string;
+      label: string;
+      local: boolean;
+      /** Linked to T3 Code on this PC: signs in through the link, with no browser. */
+      linked: boolean;
+      signedIn: boolean;
+      signedInAt: number | null;
+    }>;
   };
   speech: {
     status: "missing" | "loading" | "ready" | "error";

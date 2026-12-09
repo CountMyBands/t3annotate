@@ -70,6 +70,7 @@ import {
   allowedIconPaths,
   checkT3ServerUrl,
   createPairingCode,
+  listLinkedEnvironments,
   localMcpUrl,
   localT3Present,
   MAX_FILE_BYTES,
@@ -103,22 +104,132 @@ const speech = new Speech();
 /** One client per T3 server: this PC's, and each device added through T3 Connect. */
 const t3Clients = new Map<string, T3>();
 function t3For(mcpUrl: string): T3 {
+  const linkedId = getSettings().linkedServers.find((l) => l.mcpUrl === mcpUrl)?.environmentId;
   let client = t3Clients.get(mcpUrl);
-  if (!client) t3Clients.set(mcpUrl, (client = new T3(mcpUrl)));
+  if (!client || client.linkedEnvironmentId !== linkedId) t3Clients.set(mcpUrl, (client = new T3(mcpUrl, linkedId)));
   return client;
 }
-/** Every T3 server T3 Annotate knows: this PC's (when T3 Code runs here), then added devices. */
+/**
+ * Every T3 server T3 Annotate knows: this PC's (when T3 Code runs here), machines linked to it in
+ * T3 Code, then devices added by hand.
+ */
 function t3Servers(): T3[] {
-  const remote = getSettings().t3Servers;
-  const urls = [...(localT3Present() || remote.length === 0 ? [localMcpUrl()] : []), ...remote];
-  return [...new Set(urls)].map(t3For);
+  const settings = getSettings();
+  const remote = settings.t3Servers;
+  const linked = settings.linkedServers.map((l) => l.mcpUrl);
+  const local = localT3Present() || (remote.length === 0 && linked.length === 0) ? [localMcpUrl()] : [];
+  const servers = [...new Set([...local, ...linked, ...remote])].map(t3For);
+  // One machine can be both linked and added by hand (or reached at two addresses): keep the first.
+  return servers.filter((s, i) => servers.findIndex((o) => o.origin === s.origin) === i);
 }
 const signedInServers = () => t3Servers().filter((s) => s.signedIn);
+const localServer = (): T3 | undefined => t3Servers().find((s) => s.isLocal);
+
+let linkedLookedAt = 0;
+let linkedLooking: Promise<void> | null = null;
+/** Linked machines are looked up again after this long. */
+const LINKED_FRESH_MS = 60_000;
+
+/**
+ * Learns which machines are linked to T3 Code on this PC (`t3 environment list`) and which of each
+ * one's addresses answers, and saves them, so their threads list and they sign in through the link.
+ */
+function refreshLinkedServers(force = false): Promise<void> {
+  if (!localT3Present()) return Promise.resolve();
+  if (!force && Date.now() - linkedLookedAt < LINKED_FRESH_MS) return Promise.resolve();
+  linkedLooking ??= (async () => {
+    try {
+      const envs = await listLinkedEnvironments();
+      const before = getSettings().linkedServers;
+      const found = await Promise.all(
+        envs.map(async (env) => {
+          // Keep the address that answered last time while it still does; else the first that does.
+          const known = before.find((b) => b.environmentId === env.environmentId)?.mcpUrl;
+          const candidates = [...new Set([...(known ? [known] : []), ...env.urls.map((u) => `${u.replace(/\/+$/, "")}/mcp`)])];
+          for (const url of candidates) {
+            const ok = await checkT3ServerUrl(url).catch(() => null);
+            if (ok) return { environmentId: env.environmentId, mcpUrl: ok, label: env.label };
+          }
+          // Not answering now: keep what worked before, so its threads still show from the cache.
+          return known ? { environmentId: env.environmentId, mcpUrl: known, label: env.label } : null;
+        }),
+      );
+      const linkedServers = found.filter((l): l is NonNullable<typeof l> => l !== null);
+      if (JSON.stringify(linkedServers) !== JSON.stringify(before)) {
+        saveSettings({ linkedServers });
+        notifyHome();
+        // A machine was linked or unlinked: list again so its threads come (or go) without waiting.
+        // (After any listing already under way, which started without the change.)
+        void Promise.resolve(listing)
+          .catch(() => {})
+          .then(() => listThreads(true))
+          .then(notifyHome, () => {});
+      }
+      linkedLookedAt = Date.now();
+    } catch (error) {
+      console.warn(`[t3] couldn't list linked machines: ${errorText(error)}`);
+      linkedLookedAt = Date.now();
+    }
+  })().finally(() => {
+    linkedLooking = null;
+  });
+  return linkedLooking;
+}
+
+const autoSignIns = new Map<string, Promise<boolean>>();
+const autoSignInFailures = new Map<string, { at: number; message: string }>();
+/** After a failed try (T3 Code not running, say), wait this long before trying again on its own. */
+const AUTO_SIGN_IN_RETRY_MS = 30_000;
+
+/**
+ * Signs in on its own, with no browser, whenever a server that can isn't signed in (first run, or
+ * the 30-day sign-in ran out): T3 Code on this PC, and machines linked to it. True when signed in.
+ */
+function ensureSignedIn(server: T3 | undefined): Promise<boolean> {
+  if (!server) return Promise.resolve(false);
+  if (server.signedIn) return Promise.resolve(true);
+  if (!server.signsInSilently) return Promise.resolve(false);
+  const failed = autoSignInFailures.get(server.origin);
+  if (failed && Date.now() - failed.at < AUTO_SIGN_IN_RETRY_MS) return Promise.resolve(false);
+  let running = autoSignIns.get(server.origin);
+  if (!running) {
+    running = server
+      .signInSilently()
+      .then(
+        () => {
+          console.log(`[t3] signed in to ${serverLabel(server)}`);
+          autoSignInFailures.delete(server.origin);
+          updateTray();
+          notifyHome();
+          return true;
+        },
+        (error) => {
+          autoSignInFailures.set(server.origin, { at: Date.now(), message: errorText(error) });
+          console.warn(`[t3] automatic sign-in to ${serverLabel(server)} failed: ${errorText(error)}`);
+          return false;
+        },
+      )
+      .finally(() => autoSignIns.delete(server.origin));
+    autoSignIns.set(server.origin, running);
+  }
+  return running;
+}
+
+/** This PC's server and every linked machine, signed in where they aren't. */
+async function ensureSignIns(): Promise<void> {
+  // Looking up linked machines takes a second or two (the t3 command), so listings never wait for
+  // it: they use the machines found last time, and a change found here lists again.
+  void refreshLinkedServers();
+  await Promise.all(t3Servers().filter((s) => s.signsInSilently).map(ensureSignedIn));
+}
 const anySignedIn = () => signedInServers().length > 0;
 /** The server a thread lives on (threads from older caches have no server: this PC's). */
 const serverOf = (url: string | undefined): T3 => t3For(url || localMcpUrl());
 /** Name of a server for people: its T3 environment name, "This PC", or its host. */
-const serverLabel = (s: T3): string => (s.isLocal ? "This PC" : (s.label ?? new URL(s.mcpUrl).host));
+const serverLabel = (s: T3): string =>
+  s.isLocal
+    ? "This PC"
+    : (s.label ?? getSettings().linkedServers.find((l) => l.mcpUrl === s.mcpUrl)?.label ?? new URL(s.mcpUrl).host);
 const laser = new LaserHook();
 /** Always-on hook for shortcuts bound to a mouse button (globalShortcut only takes keys). */
 const buttonWatcher = new LaserHook();
@@ -456,7 +567,7 @@ async function startWalkthrough(): Promise<void> {
     pillSize = { width: 340, height: 64 };
     if (settings.soundCues) pill?.webContents.send("pill:cue", "start");
     // List threads while recording, so the review card has them (and a warm connection) at once.
-    if (anySignedIn()) void listThreads(true).catch(() => {});
+    if (anySignedIn() || localServer()) void listThreads(true).catch(() => {});
     setPill({
       phase: "recording",
       startedAt: session.startedAt,
@@ -865,21 +976,47 @@ function listThreads(fresh = false): Promise<ThreadListResult> {
 }
 
 async function fetchThreads(): Promise<ThreadListResult> {
+  await ensureSignIns();
   const settings = getSettings();
   const servers = signedInServers();
   if (servers.length === 0) {
     return { threads: settings.threadCache, via: "cli", signedIn: false, lastThreadId: settings.lastThreadId };
   }
-  const results = await Promise.allSettled(servers.map((server) => server.listThreads()));
+  const took: string[] = [];
+  const results = await Promise.allSettled(
+    servers.map(async (server) => {
+      const t0 = Date.now();
+      try {
+        return await server.listThreads();
+      } finally {
+        took.push(`${serverLabel(server)} ${Date.now() - t0} ms`);
+      }
+    }),
+  );
+  console.log(`[t3] per machine: ${took.join(", ")}`);
+  // A sign-in ran out (this PC's or a linked machine's): sign in again on its own, list once more.
+  await Promise.all(
+    servers.map(async (s, i) => {
+      const r = results[i]!;
+      if (s.signsInSilently && r.status === "rejected" && r.reason instanceof UnauthorizedError && (await ensureSignedIn(s))) {
+        [results[i]] = await Promise.allSettled([s.listThreads()]);
+      }
+    }),
+  );
   const threads = results.flatMap((r, i) =>
     r.status === "fulfilled" ? r.value.threads.map((t) => ({ ...t, serverLabel: serverLabel(servers[i]!) })) : [],
   );
   const projects = results.flatMap((r, i) =>
     r.status === "fulfilled" ? r.value.projects.map((p) => ({ ...p, serverLabel: serverLabel(servers[i]!) })) : [],
   );
-  const failed = results.flatMap((r, i) =>
-    r.status === "rejected" ? [`${serverLabel(servers[i]!)}: ${errorText(r.reason)}`] : [],
-  );
+  const failed = [
+    ...results.flatMap((r, i) => (r.status === "rejected" ? [`${serverLabel(servers[i]!)}: ${errorText(r.reason)}`] : [])),
+    // Linked machines that couldn't sign in say why (linked with less than Full access, say).
+    ...t3Servers().flatMap((s) => {
+      const f = !s.signedIn && s.isLinked ? autoSignInFailures.get(s.origin) : undefined;
+      return f ? [`${serverLabel(s)}: ${f.message}`] : [];
+    }),
+  ];
   threads.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
   if (threads.length === 0 && failed.length) {
     return { threads: settings.threadCache, via: "cli", signedIn: anySignedIn(), lastThreadId: settings.lastThreadId, error: failed.join("; ") };
@@ -949,6 +1086,7 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
       readme: (info) => bundleReadme({ ...base, ...extra, bundle: info }, info),
     });
 
+  if (server.signsInSilently) await ensureSignedIn(server);
   if (server.signedIn) {
     // The note images are in the zip, so the video can have every slot but the zip's.
     const videoSlots = Math.min(MAX_VIDEO_PARTS, MAX_ATTACHMENTS - 1);
@@ -1155,6 +1293,7 @@ function overview(): Overview {
         mcpUrl: s.mcpUrl,
         label: serverLabel(s),
         local: s.isLocal,
+        linked: s.isLinked,
         signedIn: s.signedIn,
         signedInAt: s.signedInAt,
       })),
@@ -1444,7 +1583,7 @@ function updateTray(): void {
       { label: recording ? `Finish annotation (${hotkey})` : `Start annotation (${hotkey})`, click: () => void toggle() },
       { type: "separator" },
       {
-        label: anySignedIn() ? "Signed in to T3 · sign in again" : "Sign in to T3…",
+        label: anySignedIn() ? "Connected to T3 · reconnect" : "Connect to T3…",
         click: () => {
           openHome();
           void signInToT3().catch((e) => console.error(e));
@@ -1648,6 +1787,8 @@ void app.whenReady().then(() => {
   });
   // First run sets itself up: finds or downloads the speech models and ffmpeg, no clicks.
   void ensureSetup(loadSpeech);
+  // And connects to T3 Code on this PC and the machines linked to it, no browser.
+  void ensureSignIns();
 
   startUpdater((state) => {
     if (home && !home.isDestroyed()) home.webContents.send("update:state", state);

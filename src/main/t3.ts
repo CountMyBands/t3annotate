@@ -151,6 +151,9 @@ function localT3Origin(): string {
   return "http://127.0.0.1:3773";
 }
 
+/** Registered redirect for sign-ins without a browser (nothing listens there). */
+const SILENT_REDIRECT = "http://127.0.0.1:47291/callback";
+
 class Provider implements OAuthClientProvider {
   private verifier = "";
   state?: () => string;
@@ -228,13 +231,30 @@ export class T3 {
   private connecting: Promise<Client> | null = null;
   readonly origin: string;
 
-  constructor(readonly mcpUrl: string) {
+  /**
+   * `linkedEnvironmentId`: a machine linked to T3 Code on this PC (Settings > Labs > Linked
+   * environments). Those sign in through the link, with no browser.
+   */
+  constructor(
+    readonly mcpUrl: string,
+    readonly linkedEnvironmentId?: string,
+  ) {
     this.origin = new URL(mcpUrl).origin;
   }
 
   /** The T3 server on this PC (sign-in can use a code from the local t3 CLI). */
   get isLocal(): boolean {
     return this.origin === localT3Origin();
+  }
+
+  /** A machine linked to T3 Code on this PC. */
+  get isLinked(): boolean {
+    return !!this.linkedEnvironmentId && !this.isLocal;
+  }
+
+  /** Signs in on its own, with no browser: this PC's server, and machines linked to it. */
+  get signsInSilently(): boolean {
+    return this.isLocal || this.isLinked;
   }
 
   /** Tokens saved for this server (they last 30 days and cannot be refreshed). */
@@ -295,10 +315,77 @@ export class T3 {
    */
   signIn(onCode?: (code: PairingCode | null) => void): Promise<void> {
     if (this.signingIn) return this.signingIn;
-    this.signingIn = this.runSignIn(onCode).finally(() => {
+    // This PC's server and linked machines sign in without a browser. On this PC the approval page
+    // is the fallback; a linked machine's error says what to fix in T3 Code instead.
+    const run = this.isLocal
+      ? this.runSilentSignIn().catch((error) => {
+          console.warn(`[t3] sign-in without a browser failed, opening T3's page: ${String(error)}`);
+          return this.runSignIn(onCode);
+        })
+      : this.isLinked
+        ? this.runSilentSignIn()
+        : this.runSignIn(onCode);
+    this.signingIn = run.finally(() => {
       this.signingIn = null;
     });
     return this.signingIn;
+  }
+
+  /**
+   * Signs in with no browser and nothing to click. T3 Annotate gets a one-time pairing code and
+   * approves its own sign-in with it (Full access), as T3's approval page would when you paste the
+   * code there. On this PC the local t3 CLI makes the code; for a linked machine, T3 Code on this
+   * PC asks that machine for one through the link.
+   */
+  signInSilently(): Promise<void> {
+    if (this.signingIn) return this.signingIn;
+    this.signingIn = this.runSilentSignIn().finally(() => {
+      this.signingIn = null;
+    });
+    return this.signingIn;
+  }
+
+  private async runSilentSignIn(): Promise<void> {
+    if (!this.signsInSilently) throw new Error("Only T3 Code on this PC and machines linked to it sign in without a browser.");
+    const pairing = this.isLocal ? await createPairingCode() : await requestLinkCredential(this.linkedEnvironmentId!);
+    if (!pairing) throw new Error("The t3 command from T3 Code isn't on this PC.");
+    // The redirect is never visited (the code comes back in the reply), but it has to match the
+    // registration, so a saved one is reused.
+    const redirect = readAuth(this.origin).redirectUrl ?? SILENT_REDIRECT;
+    const seen: { url?: URL } = {};
+    const provider = new Provider(this.origin, redirect, (url) => {
+      seen.url = url;
+    });
+    provider.invalidateCredentials("tokens");
+    const transport = new StreamableHTTPClientTransport(new URL(this.mcpUrl), { authProvider: provider });
+    const client = new Client({ name: "T3 Annotate", version: "0.1.0" });
+    try {
+      await client.connect(transport);
+      this.client = client;
+      return;
+    } catch (error) {
+      if (!(error instanceof UnauthorizedError)) throw error;
+    }
+    if (!seen.url) throw new Error("T3 Code didn't start a sign-in.");
+    const params = seen.url.searchParams;
+    const authorization = Object.fromEntries(
+      ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "resource"].flatMap(
+        (key) => (params.has(key) ? [[key, params.get(key)!]] : []),
+      ),
+    );
+    const res = await fetch(`${this.origin}/oauth/mcp/decision`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ authorization, decision: { _tag: "pairing-code", access: "full-access", code: pairing.code } }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const reply = (await res.json().catch(() => null)) as { redirectTo?: string; message?: string } | null;
+    const code = reply?.redirectTo ? new URL(reply.redirectTo).searchParams.get("code") : null;
+    if (!res.ok || !code) throw new Error(`T3 Code turned the sign-in down: ${reply?.message ?? res.status}`);
+    await transport.finishAuth(code);
+    await transport.close().catch(() => {});
+    this.client = null;
+    await this.connect();
   }
 
   private async runSignIn(onCode?: (code: PairingCode | null) => void): Promise<void> {
@@ -434,6 +521,8 @@ export class T3 {
       const page: { threads: RawThread[]; nextCursor?: number | null } = await this.call("t3_thread_list", {
         allProjects: true,
         settled: false,
+        // Subagent threads aren't offered (they're over half of all threads), so T3 leaves them out.
+        includeSubagents: false,
         cursor,
         limit: 100,
       });
@@ -580,6 +669,143 @@ export function createPairingCode(): Promise<PairingCode | null> {
       resolve(code ? { code, expiresAt: /Expires at:\s*(\S+)/.exec(out)?.[1] ?? null } : null);
     });
   });
+}
+
+/** Runs the local t3 CLI and returns what it printed. Labels with spaces must come quoted. */
+function runT3Cli(args: string[], timeoutMs = 30_000): Promise<string> {
+  const t3 = join(t3Home(), "bin", process.platform === "win32" ? "t3.cmd" : "t3");
+  if (!existsSync(t3)) return Promise.reject(new Error("The t3 command from T3 Code isn't on this PC."));
+  return new Promise((resolve, reject) => {
+    const child = spawn(t3, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: process.platform === "win32" });
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`t3 ${args[0]} timed out.`));
+    }, timeoutMs);
+    child.stdout.on("data", (d) => (out += String(d)));
+    child.stderr.on("data", (d) => (err += String(d)));
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else reject(new Error((err || out).replace(/^\s*ERROR\s*/i, "").trim() || `t3 ${args[0]} failed (${code})`));
+    });
+  });
+}
+
+/** A machine linked to T3 Code on this PC, from `t3 environment list`. */
+export interface LinkedEnvironment {
+  environmentId: string;
+  label: string;
+  urls: string[];
+  access: string;
+  status?: string;
+  expiresAt?: string;
+}
+
+/** Machines linked to T3 Code on this PC (Settings > Labs > Linked environments). */
+export async function listLinkedEnvironments(): Promise<LinkedEnvironment[]> {
+  if (!localT3Present()) return [];
+  const out = await runT3Cli(["environment", "list", "--json"]);
+  const list = JSON.parse(out.slice(out.indexOf("["))) as LinkedEnvironment[];
+  return Array.isArray(list) ? list.filter((e) => e.environmentId && e.urls?.length) : [];
+}
+
+/** Why T3 Code on this PC couldn't get a sign-in code for a linked machine, for people. */
+function linkRefusal(reason: string, label: string): string {
+  switch (reason) {
+    case "link_access":
+      return `${label} is linked with less than Full access. Link it again in T3 Code with Full access.`;
+    case "version":
+      return `Update T3 Code on ${label}, then try again.`;
+    case "unreachable":
+      return `${label} isn't answering. Check that it's on and T3 Code is running there.`;
+    default:
+      return `${label} turned the sign-in down.`;
+  }
+}
+
+/**
+ * A one-time pairing code for a linked machine, asked for by T3 Code on this PC through its link
+ * (its app's `peerLinks.pairClient` call). The request goes over T3's app socket with a session the
+ * local t3 CLI issues for five minutes and revokes as soon as the code is back. The link has to
+ * have Full access for the code to grant it.
+ */
+async function requestLinkCredential(environmentId: string): Promise<PairingCode> {
+  const issued = JSON.parse(
+    await runT3Cli(["auth", "session", "issue", "--ttl", "5m", "--label", '"T3 Annotate link sign-in"', "--json"]),
+  ) as { sessionId: string; token: string };
+  try {
+    const origin = localT3Origin();
+    const ticketRes = await fetch(`${origin}/api/auth/websocket-ticket`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${issued.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ use: "rpc" }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!ticketRes.ok) throw new Error(`T3 Code on this PC didn't open its app socket (${ticketRes.status}).`);
+    const { ticket } = (await ticketRes.json()) as { ticket: string };
+    const result = await rpcOnce<
+      | { type: "credential"; label: string; credential: string; expiresAt?: string }
+      | { type: "unsupported"; label: string; reason: string }
+    >(origin, ticket, "peerLinks.pairClient", { environmentId });
+    if (result.type !== "credential") throw new Error(linkRefusal(result.reason, result.label));
+    return { code: result.credential, expiresAt: result.expiresAt ?? null };
+  } finally {
+    void runT3Cli(["auth", "session", "revoke", issued.sessionId]).catch(() => {});
+  }
+}
+
+/** One request over T3 Code's app socket (Effect RPC, JSON messages), then closes it. */
+function rpcOnce<T>(origin: string, ticket: string, tag: string, payload: unknown): Promise<T> {
+  const url = new URL("/ws", origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("orchestrationProtocol", "2");
+  url.searchParams.set("wsTicket", ticket);
+  return new Promise<T>((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const finish = (fn: () => void) => {
+      clearTimeout(timer);
+      ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        // already closed
+      }
+      fn();
+    };
+    const timer = setTimeout(() => finish(() => reject(new Error("T3 Code on this PC didn't answer in time."))), 30_000);
+    ws.onopen = () => ws.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
+    ws.onmessage = (event) => {
+      let messages: Array<{ _tag: string; exit?: { _tag: string; value?: unknown; cause?: unknown } }>;
+      try {
+        messages = [].concat(JSON.parse(String(event.data)));
+      } catch {
+        return;
+      }
+      for (const m of messages) {
+        if (m._tag === "Ping") ws.send(JSON.stringify({ _tag: "Pong" }));
+        if (m._tag === "Exit" && m.exit) {
+          const exit = m.exit;
+          if (exit._tag === "Success") finish(() => resolve(exit.value as T));
+          else finish(() => reject(new Error(rpcFailure(exit.cause))));
+        }
+        if (m._tag === "Defect") finish(() => reject(new Error("T3 Code on this PC hit an error.")));
+      }
+    };
+    ws.onerror = () => finish(() => reject(new Error("Couldn't reach T3 Code on this PC.")));
+    ws.onclose = () => finish(() => reject(new Error("T3 Code on this PC closed the connection.")));
+  });
+}
+
+/** The readable message inside an Effect RPC failure. */
+function rpcFailure(cause: unknown): string {
+  const found = JSON.stringify(cause ?? {}).match(/"message":"((?:[^"\\]|\\.)*)"/);
+  return found ? JSON.parse(`"${found[1]}"`) : "T3 Code on this PC turned the request down.";
 }
 
 export function sendViaCli(threadId: string, message: string): Promise<void> {

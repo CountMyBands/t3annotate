@@ -38,8 +38,8 @@ It was built for playtesting games: walk through your game, circle the health ba
 
 1. Download `T3-Annotate-<version>-x64.exe` from the [latest release](https://github.com/CountMyBands/t3annotate/releases/latest) and run it.
 2. On first launch T3 Annotate sets itself up: it downloads the speech model (about 740 MB) and, if you don't already have ffmpeg, a copy of ffmpeg for screen recording. Home shows the progress; there's nothing to click.
-3. Open **T3 Code** in the sidebar and **Sign in**. T3 Annotate copies a one-time sign-in code to your clipboard in case the page asks for it. Choose **Full access** and approve.
-4. Threads on another computer? On the **T3 Code** page, **Add a device** with the MCP URL from T3 Code on that computer (Settings > Sharing & access > Use T3 Code in another app), then **Sign in** to it through T3 Connect. Threads from every signed-in device show in one picker, and annotations go to the device the thread is on, video and zip included.
+3. There's no sign-in for T3 Code on this PC: T3 Annotate connects on its own, with Full access, whenever T3 Code is running. It gets a one-time code from T3 Code's `t3` command and approves itself with it, and does it again when the connection's 30 days run out.
+4. Threads on another computer? Link it to this PC in T3 Code, with **Full access** (T3 Code > Settings > Labs > Linked environments, then link the other machine). T3 Annotate finds linked machines on its own and connects to them through the link, again with no sign-in, so their threads show in the same picker and annotations go to them with the video and zip. A device can also be added by hand on the **T3 Code** page with the MCP URL from T3 Code on that computer (Settings > Sharing & access > Use T3 Code in another app); those sign in once through T3 Connect.
 
 T3 Annotate updates itself: when a new version is out, the button in the bottom-left corner downloads it, then restarts to install.
 

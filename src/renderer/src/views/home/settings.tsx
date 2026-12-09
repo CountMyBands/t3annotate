@@ -5,6 +5,7 @@ import {
   FolderOpenIcon,
   GlobeIcon,
   InfoIcon,
+  Link2Icon,
   LogInIcon,
   LogOutIcon,
   MonitorIcon,
@@ -514,7 +515,7 @@ export function T3Settings({ api }: { api: HomeApi }) {
   return (
     <Page
       title="Connect"
-      description="Sign in to T3 Code on this PC and your other computers. Their threads then show in the thread picker and get your frames as images."
+      description="T3 Code on this PC, and every machine linked to it in T3 Code (Settings > Labs > Linked environments), connect on their own with no sign-in. Link machines with Full access."
       error={settingError}
     >
       <SettingsSection title="Devices">
@@ -533,7 +534,8 @@ export function T3Settings({ api }: { api: HomeApi }) {
             }}
             onCancelRemove={() => setRemoving(null)}
             notice={
-              busy === server.mcpUrl && !server.signedIn ? (
+              // This PC connects without a browser; T3's page only opens if that fails (a code is then shown).
+              busy === server.mcpUrl && !server.signedIn && (!(server.local || server.linked) || pairing) ? (
                 // The Full access choice is made in this browser step, so say it here.
                 <div className="flex flex-col gap-2">
                   <Notice tone="info">
@@ -607,9 +609,11 @@ function DeviceRow({
   notice: ReactNode;
 }) {
   const waiting = busy === server.mcpUrl && !server.signedIn;
+  // This PC and linked machines connect on their own; devices added by hand sign in in the browser.
+  const automatic = server.local || server.linked;
   return (
     <SettingsRow
-      icon={server.local ? <MonitorIcon /> : <GlobeIcon />}
+      icon={server.local ? <MonitorIcon /> : server.linked ? <Link2Icon /> : <GlobeIcon />}
       title={
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate" title={server.label}>
@@ -623,6 +627,7 @@ function DeviceRow({
           <span className="truncate font-mono" title={server.mcpUrl}>
             {new URL(server.mcpUrl).host}
           </span>
+          {server.linked ? <span className="text-muted-foreground/80">Linked to this PC in T3 Code</span> : null}
           {server.signedIn && server.signedInAt ? (
             <span className="text-muted-foreground/80">Signed in {fmtWhen(server.signedInAt).toLowerCase()}</span>
           ) : null}
@@ -630,17 +635,22 @@ function DeviceRow({
       }
       control={
         <>
-          {server.signedIn ? (
+          {server.signedIn && automatic ? (
+            // Signing out would only last until it connects again on its own.
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={onSignIn}>
+              {busy === server.mcpUrl ? <Spinner size="sm" /> : <RefreshCwIcon />} Reconnect
+            </Button>
+          ) : server.signedIn ? (
             <Button size="sm" variant="outline" disabled={busy !== null} onClick={onSignOut}>
               <LogOutIcon /> Sign out
             </Button>
           ) : (
             <Button size="sm" disabled={busy !== null} onClick={onSignIn}>
               {waiting ? <Spinner size="sm" /> : <LogInIcon />}
-              {waiting ? "Waiting for browser…" : "Sign in"}
+              {waiting ? (automatic ? "Connecting…" : "Waiting for browser…") : automatic ? "Connect" : "Sign in"}
             </Button>
           )}
-          {!server.local ? (
+          {!automatic ? (
             <Menu>
               <MenuTrigger
                 render={<Button size="icon-sm" variant="ghost-muted" aria-label={`More for ${server.label}`} disabled={busy !== null} />}

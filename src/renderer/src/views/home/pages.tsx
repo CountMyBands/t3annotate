@@ -126,7 +126,7 @@ export function HomePage({ api }: { api: HomeApi }) {
           description={
             overview.t3.signedIn
               ? "Frames arrive in your threads as images."
-              : "Sign in once so frames arrive in your threads as images."
+              : "Connects on its own while T3 Code is running on this PC."
           }
           onClick={() => api.go("t3")}
           right={

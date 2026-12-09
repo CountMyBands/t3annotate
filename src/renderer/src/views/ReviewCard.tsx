@@ -276,12 +276,12 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
           <div className="flex items-center gap-2 rounded-lg bg-info/8 px-3 py-2 text-xs text-info-foreground dark:bg-info/16">
             <span className="min-w-0 flex-1">
               {threads.threads.length === 0
-                ? "Sign in to T3 to list your threads and attach the recording."
-                : "Not signed in to T3, so the message names the recording's files on this PC instead of attaching them"}
+                ? "Not connected to T3 Code. Open T3 Code on this PC, then Connect."
+                : "Not connected to T3 Code, so the message names the recording's files on this PC instead of attaching them"}
             </span>
             <Button size="xs" variant="outline" onClick={() => void signIn()} disabled={signingIn}>
               {signingIn ? <Spinner size="sm" /> : <LogInIcon />}
-              {signingIn ? "Waiting for browser…" : "Sign in"}
+              {signingIn ? "Connecting…" : "Connect"}
             </Button>
           </div>
           {pairing ? <PairingCode pairing={pairing} className="mt-2" /> : null}
