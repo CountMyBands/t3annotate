@@ -1,5 +1,6 @@
 // After a walkthrough: audio → words, words × gestures → notes, frames, muxed video, brief.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { join } from "node:path";
 import type { Annotation, Box, Mark, TimedWord } from "../shared/types";
 import { formatTime, joinWords, applyReplacements, sentences } from "./annotate";
@@ -17,15 +18,19 @@ export function pcmStats(buf: Buffer): { seconds: number; peak: number } {
   return { seconds: samples.length / 16000, peak };
 }
 
+/** Note images made at once: each ffmpeg decodes several frames, so a few per core is too many. */
+const SHEET_WORKERS = Math.max(2, Math.min(6, Math.floor(cpus().length / 3)));
+
 /** One full frame per note (the review card's thumbnails), taken when the note's pointing ends. */
 export async function extractFrames(video: string, dir: string, notes: Annotation[]): Promise<void> {
   const framesDir = join(dir, "frames");
   mkdirSync(framesDir, { recursive: true });
-  let n = 0;
-  await Promise.all(
-    notes.map(async (note) => {
-      if (note.frameMs < 0) return;
-      const name = `${String(++n).padStart(2, "0")}.jpg`;
+  const queue = notes
+    .filter((note) => note.frameMs >= 0)
+    .map((note, i) => ({ note, name: `${String(i + 1).padStart(2, "0")}.jpg` }));
+  const work = async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const { note, name } = job;
       await run(ffmpegPath(), [
         "-hide_banner",
         "-y",
@@ -40,8 +45,10 @@ export async function extractFrames(video: string, dir: string, notes: Annotatio
         join(framesDir, name),
       ]);
       if (existsSync(join(framesDir, name))) note.frame = name;
-    }),
-  );
+    }
+  };
+  // One frame each is quick to decode, so these can run wider than the note images.
+  await Promise.all(Array.from({ length: SHEET_WORKERS * 2 }, work));
 }
 
 // ── Note images ("sheets") ──────────────────────────────────────────────────────────────
@@ -117,26 +124,36 @@ export function stripTimes(note: Annotation, durationMs: number): number[] {
 export function sheetArgs(note: Annotation, video: string, out: string, opts: SheetOptions): string[] {
   const inputs: string[] = [];
   const filters: string[] = [];
-  let count = 0;
   const blur = opts.blur;
-  /** A one-frame input at a time, blurred where it should be, labelled `label`. */
+  /** The labels that want the frame at each time. A time asked for twice is decoded once. */
+  const wanted = new Map<string, string[]>();
   const frame = (ms: number, label: string) => {
-    const i = count++;
-    inputs.push("-ss", (Math.max(0, ms) / 1000).toFixed(3), "-i", video);
-    const first = `[${i}:v]trim=end_frame=1,setpts=PTS-STARTPTS`;
-    if (!blur) {
-      filters.push(`${first}[${label}]`);
-      return;
-    }
-    const w = (blur.x1 - blur.x0).toFixed(4);
-    const h = (blur.y1 - blur.y0).toFixed(4);
-    const x = blur.x0.toFixed(4);
-    const y = blur.y0.toFixed(4);
-    filters.push(
-      `${first},split[${label}a][${label}b]`,
-      `[${label}b]crop=iw*${w}:ih*${h}:iw*${x}:ih*${y},gblur=sigma=18[${label}c]`,
-      `[${label}a][${label}c]overlay=main_w*${x}:main_h*${y}[${label}]`,
-    );
+    const at = (Math.max(0, ms) / 1000).toFixed(3);
+    wanted.set(at, [...(wanted.get(at) ?? []), label]);
+  };
+  /** One one-frame input per time, blurred where it should be, split to every label that wants it. */
+  const decodeFrames = () => {
+    const sources: string[] = [];
+    [...wanted].forEach(([at, labels], i) => {
+      inputs.push("-ss", at, "-i", video);
+      const outs = labels.length === 1 ? `[${labels[0]}]` : `split=${labels.length}${labels.map((l) => `[${l}]`).join("")}`;
+      const first = `[${i}:v]trim=end_frame=1,setpts=PTS-STARTPTS`;
+      if (!blur) {
+        sources.push(labels.length === 1 ? `${first}${outs}` : `${first},${outs}`);
+        return;
+      }
+      const w = (blur.x1 - blur.x0).toFixed(4);
+      const h = (blur.y1 - blur.y0).toFixed(4);
+      const x = blur.x0.toFixed(4);
+      const y = blur.y0.toFixed(4);
+      const overlay = `[i${i}a][i${i}c]overlay=main_w*${x}:main_h*${y}`;
+      sources.push(
+        `${first},split[i${i}a][i${i}b]`,
+        `[i${i}b]crop=iw*${w}:ih*${h}:iw*${x}:ih*${y},gblur=sigma=18[i${i}c]`,
+        labels.length === 1 ? `${overlay}${outs}` : `${overlay},${outs}`,
+      );
+    });
+    filters.unshift(...sources);
   };
 
   frame(note.frameMs, "f");
@@ -171,6 +188,7 @@ export function sheetArgs(note: Annotation, video: string, out: string, opts: Sh
   );
   rows.push("[strip]");
   filters.push(`${rows.join("")}vstack=inputs=${rows.length}[out]`);
+  decodeFrames();
 
   return ["-hide_banner", "-y", ...inputs, "-filter_complex", filters.join(";"), "-map", "[out]", "-frames:v", "1", "-q:v", "3", out];
 }
@@ -196,7 +214,7 @@ export async function buildSheets(
       }
     }
   };
-  await Promise.all([work(), work(), work()]);
+  await Promise.all(Array.from({ length: SHEET_WORKERS }, work));
 }
 
 /** Puts the mic audio into the screen video at the measured offset (audio start − video start). */

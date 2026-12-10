@@ -97,6 +97,8 @@ export interface ReviewSession {
   empty: boolean;
   /** Warning to show above the list, e.g. the mic was silent. */
   warning?: string;
+  /** A send that failed after the card closed: the card opens again as it was, with the error. */
+  retry?: { thread: ThreadOption; title: string | null; annotations: Annotation[]; error: string };
 }
 
 /** The icon a project has in T3 Code (Settings > project > icon). */
@@ -150,6 +152,7 @@ export type PillState =
   | { phase: "recording"; startedAt: number; hint?: string; laserHint: string; finishKeys: string }
   | { phase: "transcribing"; detail: string }
   | { phase: "review"; session: ReviewSession }
+  | { phase: "sending"; thread: ThreadOption }
   | { phase: "sent"; thread: ThreadOption }
   | { phase: "error"; message: string };
 
@@ -164,6 +167,8 @@ export interface SendRequest {
   /** The name typed over "New annotation", if any. */
   title: string | null;
   annotations: Annotation[];
+  /** What was picked in the card, shown while it sends (and restored if sending fails). */
+  thread: ThreadOption;
 }
 
 export interface SendResult {

@@ -17,7 +17,15 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
-import type { Annotation, ProjectOption, ReviewSession, SendResult, ThreadListResult, ThreadOption } from "../../../shared/types";
+import type {
+  Annotation,
+  ProjectOption,
+  ReviewSession,
+  SendRequest,
+  SendResult,
+  ThreadListResult,
+  ThreadOption,
+} from "../../../shared/types";
 import { ProjectIcon } from "~/components/ProjectIcon";
 import { ThreadCombobox } from "./ThreadCombobox";
 import { PairingCode, usePairingCode } from "./PairingCode";
@@ -33,16 +41,18 @@ const frameUrl = (dir: string, frame: string) =>
   `t3annotate://file/${encodeURIComponent(`${dir}\\frames\\${frame}`)}`;
 
 export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSession; pickerSide?: "top" | "bottom" }) {
-  const [notes, setNotes] = useState<Annotation[]>(session.annotations);
+  // After a failed send the card opens again as it was sent, with the error.
+  const retry = session.retry;
+  const [notes, setNotes] = useState<Annotation[]>(retry?.annotations ?? session.annotations);
   const [threads, setThreads] = useState<ThreadListResult | null>(null);
   // A thread, or a "New thread in <project>" choice (made on send).
-  const [picked, setPicked] = useState<ThreadOption | null>(null);
+  const [picked, setPicked] = useState<ThreadOption | null>(retry?.thread ?? null);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
   const pairing = usePairingCode();
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [title, setTitle] = useState(DEFAULT_TITLE);
+  const [error, setError] = useState<string | null>(retry?.error ?? null);
+  const [title, setTitle] = useState(retry?.title ?? DEFAULT_TITLE);
   const titleRef = useRef<HTMLInputElement>(null);
   // Notes start folded: the frames strip and the thread picker are usually all you need.
   const [notesOpen, setNotesOpen] = useState(false);
@@ -115,13 +125,11 @@ export function ReviewCard({ session, pickerSide = "top" }: { session: ReviewSes
       threadTitle: thread.newThread ? `New thread in ${thread.projectTitle}` : thread.title,
       serverUrl: thread.serverUrl,
       annotations: notes,
-    })) as SendResult;
+      thread,
+    } satisfies SendRequest)) as SendResult;
+    // Sending goes on behind the small pill; this card only stays when it couldn't start.
     setSending(false);
-    const sentTo = thread.newThread
-      ? { ...thread, id: result.threadId ?? thread.id, title: `New thread in ${thread.projectTitle}`, newThread: false }
-      : thread;
-    if (result.ok) window.t3annotate.send("session:sent", sentTo);
-    else setError(result.error ?? "Sending failed.");
+    if (!result.ok) setError(result.error ?? "Sending failed.");
   }, [thread, sending, session.id, notes, title]);
 
   useEffect(() => {

@@ -159,6 +159,20 @@ function PillSurface({ state, levels, device }: { state: PillState; levels: numb
       </div>
     );
   }
+  if (state.phase === "sending") {
+    return (
+      <div className={surface}>
+        <Spinner size="md" tone="muted" />
+        <span className="flex max-w-80 min-w-0 items-center gap-1.5 text-sm">
+          <span className="shrink-0">Sending to</span>
+          <ProjectIcon thread={state.thread} />
+          <span className="truncate font-medium">
+            {state.thread.newThread ? `New thread in ${state.thread.projectTitle}` : state.thread.title}
+          </span>
+        </span>
+      </div>
+    );
+  }
   if (state.phase === "sent") {
     return (
       <div className={surface}>

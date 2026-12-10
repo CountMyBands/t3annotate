@@ -46,8 +46,8 @@ export class ScreenRecorder {
       "-i",
       `ddagrab=output_idx=${opts.outputIdx}:framerate=${opts.framerate}:draw_mouse=1`,
       ...encode,
-      "-movflags",
-      "+faststart",
+      // No +faststart: it rewrites the whole file when recording stops, and the copy that's sent
+      // (with the mic audio) is written with it anyway.
       outPath,
     ];
     this.spawnedAt = Date.now();

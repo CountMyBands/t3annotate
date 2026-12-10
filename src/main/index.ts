@@ -38,7 +38,7 @@ import type {
   WindowInfo,
 } from "../shared/types";
 import { buildAnnotations, type GestureSpan } from "./annotate";
-import { makeBundle, prepareVideo, removeVideoCopies } from "./bundle";
+import { makeBundle, prepareVideo, removeVideoCopies, type PreparedVideo } from "./bundle";
 import { describeInput, inputLogMarkdown, inputSpans, type RawInput } from "./inputLog";
 import { browserBarsBox, isBrowser, mostCommonBy } from "./windows";
 import { createHomeWindow, listSessions, showHome } from "./home";
@@ -65,7 +65,7 @@ import {
 } from "./pipeline";
 import { ScreenRecorder } from "./recorder";
 import { getSettings, saveSettings, type Settings } from "./settings";
-import { Speech } from "./speech";
+import { Speech, type RawWord } from "./speech";
 import {
   allowedIconPaths,
   checkT3ServerUrl,
@@ -79,6 +79,7 @@ import {
   UnauthorizedError,
   type PairingCode,
   type Upload,
+  type Uploaded,
 } from "./t3";
 
 const TEST = process.env.T3ANNOTATE_TEST === "1";
@@ -502,6 +503,10 @@ interface Finished {
   muxed: Promise<string>;
   /** Each note's image, made after the review card opens. */
   sheets: Promise<void>;
+  /** The video as it's uploaded (parts, or a smaller copy), made once and reused. */
+  prepare: () => Promise<PreparedVideo | null>;
+  /** Removes those copies when they won't be sent (once they're made, if they're being made). */
+  dropCopies: () => void;
   annotations: Annotation[];
 }
 
@@ -727,32 +732,44 @@ async function stopWalkthrough(): Promise<void> {
   try {
     pill?.webContents.send("mic:stop");
     const micTimeout = new Promise<void>((r) => setTimeout(r, 5000));
-    const [video] = await Promise.all([session.recorder.stop(), Promise.race([session.micStopped, micTimeout])]);
-    step("recording + mic stopped");
-    if (lastAudio === session) lastAudio = null;
-    await new Promise<void>((r) => session.audio.end(r));
+    const audioPath = join(session.dir, "audio.webm");
+    // The speech is transcribed while ffmpeg finishes the video: only the words' times need it.
+    const heard = Promise.race([session.micStopped, micTimeout])
+      .then(() => {
+        step("mic stopped");
+        if (lastAudio === session) lastAudio = null;
+        return new Promise<void>((r) => session.audio.end(r));
+      })
+      .then(async (): Promise<{ raw: RawWord[]; warning?: string }> => {
+        if (session.micError || session.audioBytes === 0 || session.micStartedAt === null) {
+          return { raw: [], warning: `No microphone audio was recorded${session.micError ? `: ${session.micError}` : "."}` };
+        }
+        if (pillState.phase === "transcribing") setPill({ phase: "transcribing", detail: "Transcribing…" });
+        const pcmPath = join(session.dir, "audio.pcm");
+        await audioToPcm(audioPath, pcmPath);
+        step("audio decoded");
+        const stats = pcmStats(readFileSync(pcmPath));
+        const raw = await speech.transcribe(pcmPath);
+        step(`transcribed ${raw.length} words`);
+        removeQuietly(pcmPath);
+        return stats.peak < 0.01
+          ? { raw, warning: "The microphone was silent. Check the input device in Windows sound settings." }
+          : { raw };
+      });
+    heard.catch(() => {}); // awaited below; this only stops an early failure counting as unhandled
+    const video = await session.recorder.stop();
+    step("recording stopped");
     setTimeout(() => showOverlays(false), getSettings().laserFadeMs + 200);
+    const { raw, warning } = await heard;
 
     const settings = getSettings();
-    let warning: string | undefined;
-    let words: TimedWord[] = [];
-    const audioPath = join(session.dir, "audio.webm");
     const micAt = session.micStartedAt;
-    if (session.micError || session.audioBytes === 0 || micAt === null) {
-      warning = `No microphone audio was recorded${session.micError ? `: ${session.micError}` : "."}`;
-    } else {
-      setPill({ phase: "transcribing", detail: "Transcribing…" });
-      const pcmPath = join(session.dir, "audio.pcm");
-      await audioToPcm(audioPath, pcmPath);
-      step("audio decoded");
-      const stats = pcmStats(readFileSync(pcmPath));
-      if (stats.peak < 0.01) warning = "The microphone was silent. Check the input device in Windows sound settings.";
-      const raw = await speech.transcribe(pcmPath);
-      step(`transcribed ${raw.length} words`);
-      removeQuietly(pcmPath);
-      const offset = micAt - video.startedAt;
-      words = raw.map((w) => ({ text: w.text, startMs: Math.round(w.startMs + offset), endMs: Math.round(w.endMs + offset) }));
-    }
+    const offset = (micAt ?? video.startedAt) - video.startedAt;
+    const words: TimedWord[] = raw.map((w) => ({
+      text: w.text,
+      startMs: Math.round(w.startMs + offset),
+      endMs: Math.round(w.endMs + offset),
+    }));
 
     // The recorded display: where most of the pointing was, else the one the pill is on.
     const displays = screen.getAllDisplays();
@@ -881,9 +898,8 @@ async function stopWalkthrough(): Promise<void> {
     const muxed =
       micAt !== null && session.audioBytes > 0
         ? muxAudio(video.path, audioPath, sessionMp4, micAt - video.startedAt)
-            .then(async () => {
-              await sheets; // the note images are made from the silent video
-              removeQuietly(video.path);
+            .then(() => {
+              step("audio added to the video");
               return sessionMp4;
             })
             .catch((error) => {
@@ -891,6 +907,19 @@ async function stopWalkthrough(): Promise<void> {
               return video.path;
             })
         : Promise.resolve(video.path);
+    // The note images are made from the silent video, so it goes once they're done.
+    void Promise.all([muxed, sheets]).then(([path]) => path === sessionMp4 && removeQuietly(video.path));
+    // The video is cut into parts T3 takes (or made smaller) now, so sending doesn't wait for it.
+    let preparing: Promise<PreparedVideo | null> | null = null;
+    const prepare = () =>
+      (preparing ??= muxed.then((path) =>
+        prepareVideo(path, session.dir, video.durationMs, MAX_FILE_BYTES, VIDEO_SLOTS).then((prepared) => {
+          step("video ready to upload");
+          return prepared;
+        }),
+      ));
+    if (anySignedIn()) void prepare();
+    const dropCopies = () => void preparing?.then(() => removeVideoCopies(session.dir, removeQuietly), () => {});
 
     finished = {
       id: session.id,
@@ -902,6 +931,8 @@ async function stopWalkthrough(): Promise<void> {
       videoPath: sessionMp4,
       muxed,
       sheets,
+      prepare,
+      dropCopies,
       annotations,
     };
     const review: ReviewSession = {
@@ -1055,16 +1086,29 @@ interface Target {
 const MAX_ATTACHMENTS = 8;
 /** At most this many video parts (50 MB each) go with one message; longer videos are made smaller. */
 const MAX_VIDEO_PARTS = 3;
+/** The note images are in the zip, so the video can have every slot but the zip's. */
+const VIDEO_SLOTS = Math.min(MAX_VIDEO_PARTS, MAX_ATTACHMENTS - 1);
 
 /**
  * Sends a walkthrough's notes to a T3 thread. Signed in, the message has the video (in parts of
  * up to 50 MB when it's long) and a zip with everything else: the note images, transcript, keys
  * and clicks, full frames and the notes in full. Without a sign-in the text goes through the t3
  * command line and names the files' paths on this PC.
+ *
+ * `notes` can still be on its way (their images are being made): the video uploads meanwhile.
+ * `video` is the video already cut into parts; without it, it's done here.
  */
-async function deliver(session: Deliverable, target: Target, notes: Annotation[]): Promise<SendResult> {
+async function deliver(
+  session: Deliverable,
+  target: Target,
+  notesReady: Annotation[] | Promise<Annotation[]>,
+  video?: Promise<PreparedVideo | null>,
+): Promise<SendResult> {
+  const t0 = Date.now();
+  const step = (name: string) => console.log(`[send] ${name} +${Date.now() - t0} ms`);
   const server = serverOf(target.serverUrl);
-  const base = {
+  type Extra = Pick<BriefInput, "video" | "videoTooBig">;
+  const baseFor = (notes: Annotation[]) => ({
     title: session.title,
     durationMs: session.durationMs,
     app: session.app,
@@ -1075,55 +1119,65 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     sheets: notes.some((n) => n.sheet),
     dir: session.dir,
     videoPath: session.videoPath,
-  };
-  type Extra = Pick<BriefInput, "video" | "videoTooBig">;
+  });
   // The README in the zip says where the video is in the message, so it's written per send.
-  const bundleFor = (extra: Extra) =>
+  const bundleFor = (notes: Annotation[], extra: Extra) =>
     makeBundle({
       id: session.id,
       dir: session.dir,
       notes,
-      readme: (info) => bundleReadme({ ...base, ...extra, bundle: info }, info),
+      readme: (info) => bundleReadme({ ...baseFor(notes), ...extra, bundle: info }, info),
     });
 
   if (server.signsInSilently) await ensureSignedIn(server);
   if (server.signedIn) {
-    // The note images are in the zip, so the video can have every slot but the zip's.
-    const videoSlots = Math.min(MAX_VIDEO_PARTS, MAX_ATTACHMENTS - 1);
-    const prepared = await prepareVideo(session.videoPath, session.dir, session.durationMs, MAX_FILE_BYTES, videoSlots);
-    const parts = prepared?.parts ?? [];
-    const videos: Upload[] = parts.map((p, i) => ({
-      path: p.path,
-      name: parts.length === 1 ? `annotation-${session.id}.mp4` : `annotation-${session.id}-video-${i + 1}.mp4`,
-      type: "file",
-      mimeType: "video/mp4",
-    }));
-    const video: VideoInfo | null = prepared
-      ? { kind: prepared.kind, parts: parts.map((p, i) => ({ name: videos[i]!.name, startMs: p.startMs, endMs: p.endMs })) }
-      : null;
-    const extra: Extra = { video, videoTooBig: !prepared && existsSync(session.videoPath) };
-    const bundle = await bundleFor(extra);
-    const sendable = bundle && bundle.size <= MAX_FILE_BYTES ? bundle : null;
-    const zip: Upload[] = sendable
-      ? [{ path: sendable.path, name: sendable.info.name, type: "file", mimeType: "application/zip" }]
-      : [];
-    const info = bundle ? (sendable ? bundle.info : { ...bundle.info, path: bundle.path }) : null;
-    const message = brief({ ...base, ...extra, bundle: info });
-    const files = [...videos, ...zip];
     try {
+      const prepared = await (video ?? prepareVideo(session.videoPath, session.dir, session.durationMs, MAX_FILE_BYTES, VIDEO_SLOTS));
+      step("video ready");
+      const parts = prepared?.parts ?? [];
+      const videos: Upload[] = parts.map((p, i) => ({
+        path: p.path,
+        name: parts.length === 1 ? `annotation-${session.id}.mp4` : `annotation-${session.id}-video-${i + 1}.mp4`,
+        type: "file",
+        mimeType: "video/mp4",
+      }));
+      // The video goes up while the note images are still being made.
+      const videoUploads = server.upload(videos).then((uploaded) => {
+        step(`video uploaded (${videos.length} part${videos.length === 1 ? "" : "s"})`);
+        return uploaded;
+      });
+      videoUploads.catch(() => {}); // awaited below; this only stops a failure counting as unhandled
+      const extra: Extra = {
+        video: prepared
+          ? { kind: prepared.kind, parts: parts.map((p, i) => ({ name: videos[i]!.name, startMs: p.startMs, endMs: p.endMs })) }
+          : null,
+        videoTooBig: !prepared && existsSync(session.videoPath),
+      };
+      const notes = await notesReady;
+      step("note images ready");
+      const bundle = await bundleFor(notes, extra);
+      const sendable = bundle && bundle.size <= MAX_FILE_BYTES ? bundle : null;
+      const zip: Upload[] = sendable
+        ? [{ path: sendable.path, name: sendable.info.name, type: "file", mimeType: "application/zip" }]
+        : [];
+      const info = bundle ? (sendable ? bundle.info : { ...bundle.info, path: bundle.path }) : null;
+      const message = brief({ ...baseFor(notes), ...extra, bundle: info });
+      const attachments: Uploaded[] = [...(await videoUploads), ...(await server.upload(zip))];
+      step("everything uploaded");
       let sentTo = target;
       if (target.newThreadProjectId) {
         const threadId = await server.newThread(
           target.newThreadProjectId,
           session.title,
           message,
-          files,
+          attachments,
           `t3annotate-${session.id}-${target.newThreadProjectId}`,
         );
         sentTo = { ...target, threadId, newThreadProjectId: undefined };
       } else {
-        await server.sendWithFiles(target.threadId, message, files);
+        await server.sendWithFiles(target.threadId, message, attachments);
       }
+      step("sent");
       saveSettings({ lastThreadId: sentTo.threadId });
       writeFileSync(join(session.dir, "brief.md"), message);
       // The zip and video copies are made again for each send.
@@ -1145,9 +1199,12 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
     return { ok: false, error: `Sign in to ${serverLabel(server)} (Settings > Connect) to send there.` };
   }
   // Text only: the zip stays on this PC with the video.
+  const notes = await notesReady;
   const extra: Extra = { video: null };
-  const bundle = await bundleFor(extra);
-  const message = brief({ ...base, ...extra, bundle: bundle ? { ...bundle.info, path: bundle.path } : null });
+  const bundle = await bundleFor(notes, extra);
+  const message = brief({ ...baseFor(notes), ...extra, bundle: bundle ? { ...bundle.info, path: bundle.path } : null });
+  // Parts made ahead for an upload aren't needed.
+  void video?.then(() => removeVideoCopies(session.dir, removeQuietly), () => {});
   try {
     await sendViaCli(target.threadId, message);
     saveSettings({ lastThreadId: target.threadId });
@@ -1159,15 +1216,69 @@ async function deliver(session: Deliverable, target: Target, notes: Annotation[]
   }
 }
 
-async function send(request: SendRequest): Promise<SendResult> {
+async function send(session: Finished, request: SendRequest): Promise<SendResult> {
+  const videoPath = await session.muxed;
+  // The review card has the notes as they were when it opened; their images are made meanwhile.
+  const notes = session.sheets.then(() => {
+    const made = new Map(session.annotations.map((n) => [n.id, n]));
+    return request.annotations.map((n) => ({ ...n, sheet: made.get(n.id)?.sheet ?? n.sheet }));
+  });
+  return deliver({ ...session, videoPath, title: request.title }, request, notes, session.prepare());
+}
+
+/**
+ * Sending happens behind the small pill: the card closes at once, says when it's sent, and opens
+ * again as it was (with the error) if it couldn't be.
+ */
+function startSend(request: SendRequest): SendResult {
   const session = finished;
   if (!session || session.id !== request.sessionId) return { ok: false, error: "This annotation is no longer open." };
-  await session.sheets;
-  const videoPath = await session.muxed;
-  // The review card has the notes as they were when it opened; their images were made since.
-  const made = new Map(session.annotations.map((n) => [n.id, n]));
-  const notes = request.annotations.map((n) => ({ ...n, sheet: made.get(n.id)?.sheet ?? n.sheet }));
-  return deliver({ ...session, videoPath, title: request.title }, request, notes);
+  const review = pillState.phase === "review" && pillState.session.id === session.id ? pillState.session : null;
+  const sending: PillState = { phase: "sending", thread: request.thread };
+  pillSize = { width: 360, height: 64 };
+  setPill(sending);
+  const t0 = Date.now();
+  void send(session, request)
+    .catch((error): SendResult => ({ ok: false, error: errorText(error) }))
+    .then((result) => {
+      console.log(`[send] ${result.ok ? "done" : `failed: ${result.error}`} in ${Date.now() - t0} ms`);
+      const stillShowing = pillState === sending;
+      if (result.ok) {
+        const thread = request.newThreadProjectId
+          ? {
+              ...request.thread,
+              id: result.threadId ?? request.thread.id,
+              title: `New thread in ${request.thread.projectTitle}`,
+              newThread: false,
+            }
+          : request.thread;
+        if (stillShowing) showSent(thread);
+        notifyHome();
+        return;
+      }
+      const error = result.error ?? "Sending failed.";
+      if (stillShowing && review && finished === session) {
+        pillSize = { width: 640, height: 520 };
+        setPill({
+          phase: "review",
+          session: { ...review, retry: { thread: request.thread, title: request.title, annotations: request.annotations, error } },
+        });
+      } else {
+        // Something else has the pill now (a new recording): say so from the tray instead.
+        if (stillShowing) setPill({ phase: "hidden" });
+        session.dropCopies();
+        tray?.displayBalloon?.({ title: "T3 Annotate couldn't send", content: `${error} It's in History to send again.` });
+      }
+    });
+  return { ok: true };
+}
+
+function showSent(thread: ThreadOption): void {
+  pillSize = { width: 360, height: 64 };
+  setPill({ phase: "sent", thread });
+  setTimeout(() => {
+    if (pillState.phase === "sent") setPill({ phase: "hidden" });
+  }, 2600);
 }
 
 /** Sends an earlier walkthrough again, from History, with the notes as they were last sent. */
@@ -1449,16 +1560,10 @@ function wireIpc(): void {
     await signInToT3();
     return listThreads(true);
   });
-  ipcMain.handle("session:send", (_e, request: SendRequest) => send(request));
-  ipcMain.on("session:sent", (_e, thread: ThreadOption) => {
-    pillSize = { width: 360, height: 64 };
-    setPill({ phase: "sent", thread });
-    setTimeout(() => {
-      if (pillState.phase === "sent") setPill({ phase: "hidden" });
-    }, 2600);
-  });
+  ipcMain.handle("session:send", (_e, request: SendRequest) => startSend(request));
   ipcMain.on("session:discard", (_e, deleteFiles: boolean) => {
     const dir = finished?.dir;
+    finished?.dropCopies();
     finished = null;
     setPill({ phase: "hidden" });
     setTimeout(notifyHome, 700);

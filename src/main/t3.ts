@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, normalize } from "node:path";
@@ -24,6 +25,9 @@ export interface Upload {
   type: "image" | "file";
   mimeType: string;
 }
+
+/** A file uploaded to a T3 server, ready to attach to a message. */
+export type Uploaded = Omit<Upload, "path"> & { id: string; sizeBytes: number };
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 import { authPath, t3Home } from "./paths";
@@ -580,27 +584,26 @@ export class T3 {
     return { threads, projects: projectOptions };
   }
 
-  /** Uploads files to this server, ready to attach to one message. */
-  async upload(files: Upload[]): Promise<Array<Omit<Upload, "path"> & { id: string; sizeBytes: number }>> {
-    const attachments = [];
-    for (const file of files) {
-      const bytes = readFileSync(file.path);
-      const upload = { type: file.type, name: file.name, mimeType: file.mimeType, sizeBytes: bytes.length };
-      const prepared: { attachmentId: string; uploadUrl?: string; relativeUrl?: string } = await this.call(
-        "t3_attachment_prepare_upload",
-        { upload },
-      );
-      const url = prepared.uploadUrl ?? new URL(prepared.relativeUrl ?? "", this.origin).toString();
-      const res = await fetch(url, { method: "POST", body: bytes, headers: { "content-type": file.mimeType } });
-      if (!res.ok) throw new Error(`Uploading ${file.name} failed: ${res.status} ${await res.text()}`);
-      attachments.push({ ...upload, id: prepared.attachmentId });
-    }
-    return attachments;
+  /** Uploads files to this server, all at once, ready to attach to one message (in this order). */
+  upload(files: Upload[]): Promise<Uploaded[]> {
+    return Promise.all(
+      files.map(async (file) => {
+        const bytes = await readFile(file.path);
+        const upload = { type: file.type, name: file.name, mimeType: file.mimeType, sizeBytes: bytes.length };
+        const prepared: { attachmentId: string; uploadUrl?: string; relativeUrl?: string } = await this.call(
+          "t3_attachment_prepare_upload",
+          { upload },
+        );
+        const url = prepared.uploadUrl ?? new URL(prepared.relativeUrl ?? "", this.origin).toString();
+        const res = await fetch(url, { method: "POST", body: bytes, headers: { "content-type": file.mimeType } });
+        if (!res.ok) throw new Error(`Uploading ${file.name} failed: ${res.status} ${await res.text()}`);
+        return { ...upload, id: prepared.attachmentId };
+      }),
+    );
   }
 
-  /** Sends one message with the files attached. */
-  async sendWithFiles(threadId: string, message: string, files: Upload[]): Promise<void> {
-    const attachments = await this.upload(files);
+  /** Sends one message with already uploaded files attached. */
+  async sendWithFiles(threadId: string, message: string, attachments: Uploaded[]): Promise<void> {
     if (attachments.length) await this.call("t3_thread_send_attachments", { threadId, message, attachments });
     else await this.call("t3_thread_send", { threadId, message });
   }
@@ -613,10 +616,9 @@ export class T3 {
     projectId: string,
     title: string | null,
     message: string,
-    files: Upload[],
+    attachments: Uploaded[],
     requestKey: string,
   ): Promise<string> {
-    const attachments = await this.upload(files);
     const launched: { threadId: string } = await this.call("t3_thread_launch", {
       projectId,
       title: title ?? "Screen annotation",
